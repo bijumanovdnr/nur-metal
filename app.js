@@ -285,7 +285,7 @@ const free =
 const incl =
   "Металл, өндіріс, жеткізу және орнату бағаға кіреді.|Металл, изготовление, доставка и монтаж включены.";
 function hero() {
-  return `<div class="hero"><div id="scene"></div><div class="copy"><div class="eyebrow">${e(city().join("   /   "))}</div><h1>${t("Металл қақпалар<br><em>мен бастырмалар</em>|Металлические<br><em>ворота и навесы</em>")}</h1><p>${t("Шымкент пен Алматыда тапсырыспен жасаймыз. Жеткізу мен орнату бағаға кіреді.|На заказ в Шымкенте и Алматы. Доставка и монтаж входят в цену.")}</p><div class="price">${price()}</div>${row(A("#calc", I("calc") + t("Бағаны есептеу|Рассчитать цену"), "btn gold") + wa(t("Сәлеметсіз бе!|Здравствуйте!")))}</div><div class="rail">${B("slide", "‹", -1)}<b id="counter"></b><div class="track"><i></i></div>${B("slide", "›", 1)}<small id="caption"></small></div></div><div class="benefits">${benefits(why().slice(0, 4))}</div>`;
+  return `<div class="hero"><div id="scene"></div><div class="copy"><a class="eyebrow" href="#areas">${I("pin")}${e(city().join("   /   "))} ↓</a><h1>${t("Металл қақпалар<br><em>мен бастырмалар</em>|Металлические<br><em>ворота и навесы</em>")}</h1><p>${t("Шымкент пен Алматыда тапсырыспен жасаймыз. Жеткізу мен орнату бағаға кіреді.|На заказ в Шымкенте и Алматы. Доставка и монтаж входят в цену.")}</p><div class="price">${price()}</div>${row(A("#calc", I("calc") + t("Бағаны есептеу|Рассчитать цену"), "btn gold") + wa(t("Сәлеметсіз бе!|Здравствуйте!")))}</div><div class="rail">${B("slide", "‹", -1)}<b id="counter"></b><div class="track"><i></i></div>${B("slide", "›", 1)}<small id="caption"></small></div></div><div class="benefits">${benefits(why().slice(0, 4))}</div>`;
 }
 function scene(n = 0) {
   let a = [
@@ -447,20 +447,19 @@ function home() {
         }),
       ),
     ) +
+    areas() +
     block(
       "contact",
       "Байланыс|Контакты",
       row(
         A("tel:+" + C.phone, I("phone") + phone(), "btn gold", "tel") +
           wa() +
-          A(C.tiktok, "TikTok ↗", "btn") +
-          map(C.address),
+          A(C.tiktok, "TikTok ↗", "btn"),
       ) +
         "<p>" +
         e(C.hours) +
         t("ИП Давлятов · Шымкент, Алматы|ИП Давлятов · Шымкент, Алматы") +
-        enquiry() +
-        "</p>",
+        "</p>" + enquiry(),
     ) +
     `<footer>${brand()} © ${D.today.slice(0, 4)}</footer><div class="floating">${wa("", "circle")}</div><div class="bottom">${A("#", I("home") + t("Басты|Главная")) + A("#catalog", I("grid") + "Каталог") + A("#calc", I("calc") + t("Есептеу|Расчёт")) + B("profile", I("heart") + t("Сақталған|Сохранено")) + A("#contact", I("phone") + t("Байланыс|Контакты"))}</div>`;
   scene();
@@ -474,12 +473,24 @@ function home() {
   );
   document.querySelectorAll("section").forEach((n) => obs.observe(n));
 }
-const map = (x) =>
-  A(
-    "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(x),
-    I("pin") + e(x),
-    "btn",
-  );
+function areas() {
+  const cards = city().map((name, i) => {
+    const msg = t(`Сәлеметсіз бе! ${name} қаласында өлшеуге келетін уақытты келіссек деп едім. Ауданым: |Здравствуйте! Хочу согласовать выезд на замер в городе ${name}. Мой район: `);
+    const url = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(name + ", Казахстан");
+    const ridge = i
+      ? "M0 90L48 67 78 74 128 38 158 51 212 12 258 59 286 43 360 93 M174 40L198 35 212 12 221 40 233 34"
+      : "M0 92Q40 50 95 71T180 62T260 57T360 84 M0 103Q48 74 106 88T210 81T360 92";
+    return `<article class="zone">
+      <svg class="ridge" aria-hidden="true" viewBox="0 0 360 110"><circle cx="275" cy="35" r="23"/><path d="${ridge}"/></svg>
+      <small>0${i+1} / ${t("ҚЫЗМЕТ АЙМАҒЫ|ЗОНА ВЫЕЗДА")}</small>
+      <h3>${e(name)}</h3>
+      ${row(A(url, I("pin") + "Google Maps", "btn") + A("https://wa.me/" + C.wa + "?text=" + encodeURIComponent(msg), I("wa") + t("Өлшеуге жазылу|Запросить замер"), "btn gold", "wa"))}
+    </article>`;
+  });
+  return block("areas", "Қай қалаларда жұмыс істейміз?|Где мы работаем?",
+    `<div class="zones">${join(cards)}</div><p>${t("Картада қызмет көрсететін қалалар белгіленген. Өлшеу уақытын келісу үшін WhatsApp арқылы ауданыңызды және қақпа не бастырма орнатылатын жердің суретін жіберіңіз.|На карте откроется город выезда. Чтобы согласовать замер, отправьте в WhatsApp название района и фото места для ворот или навеса.")}</p>`);
+}
+
 function pay() {
   return (
     "<h3>Kaspi · " +
