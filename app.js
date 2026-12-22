@@ -462,7 +462,7 @@ function home() {
         enquiry() +
         "</p>",
     ) +
-    `<footer>${brand()} © ${D.today.slice(0, 4)}</footer><div class="floating">${wa("", "circle")}</div><div class="bottom">${A("#", I("home") + t("Басты|Главная")) + A("#catalog", I("grid") + "Каталог") + A("#calc", I("calc") + t("Есептеу|Расчёт")) + B("profile", I("heart") + t("Сақталған|Сохранено")) + A("#contact", I("phone") + t("Байланыс|Контакты"))}</div>`;
+    `<footer>${brand()} © ${D.today.slice(0, 4)}　<a href="/admin/" rel="nofollow">${t("Шеберге кіру|Вход для мастера")}</a></footer><div class="floating">${wa("", "circle")}</div><div class="bottom">${A("#", I("home") + t("Басты|Главная")) + A("#catalog", I("grid") + "Каталог") + A("#calc", I("calc") + t("Есептеу|Расчёт")) + B("profile", I("heart") + t("Сақталған|Сохранено")) + A("#contact", I("phone") + t("Байланыс|Контакты"))}</div>`;
   scene();
   filters = {};
   catalog();
@@ -794,11 +794,50 @@ document.onsubmit = (ev) => {
       "https://wa.me/" + C.wa + "?text=" + encodeURIComponent(msg);
   }
 };
-load();
-home();
-const hash = location.hash.slice(1);
-if (P.some((p) => p.id === hash)) product(hash);
-else if (hash)
-  document
+const panelOrigin = "https://raw.githubusercontent.com/bijumanovdnr/nur-metal/catalog";
+function applyPublication(snapshot) {
+  if (!snapshot?.published || !snapshot.products?.length) return;
+  const src = path => path.startsWith("/published/") ? panelOrigin + path : path;
+  const config = {...snapshot.config};
+  if (config.logo) config.logo = src(config.logo);
+  const products = snapshot.products.map(p => ({...p, files:p.files.map(src)}));
+  Object.assign(data, {config, products});
+}
+function startCatalog() {
+  load();
+  home();
+  const hash = location.hash.slice(1);
+  if (P.some((p) => p.id === hash)) product(hash);
+  else if (hash) document
     .getElementById({ services: "why", about: "why", top: "app" }[hash] || hash)
     ?.scrollIntoView();
+}
+async function syncCatalog() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8500);
+  let touched = false;
+  const mark = () => { touched = true; };
+  const events = ["pointerdown","keydown","input"];
+  events.forEach(k => document.addEventListener(k, mark, true));
+  try {
+    const response = await fetch(panelOrigin + "/catalog.json", {
+      credentials:"omit", cache:"no-store", signal:controller.signal
+    });
+    if (!response.ok) return;
+    const snapshot = await response.json();
+    if (!snapshot.published || snapshot.published === "initial") return;
+    if (touched || dlg.open) {
+      toast("Каталог жаңарды. Бетті жаңартыңыз|Каталог обновлён. Обновите страницу");
+      return;
+    }
+    applyPublication(snapshot);
+    startCatalog();
+  } catch {
+    // Keep the built-in catalogue available if the panel is offline.
+  } finally {
+    clearTimeout(timer);
+    events.forEach(k => document.removeEventListener(k, mark, true));
+  }
+}
+startCatalog();
+syncCatalog();
