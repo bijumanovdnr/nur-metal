@@ -1,0 +1,919 @@
+import base64
+import os, json, secrets, time, re, io, zipfile, hashlib, subprocess, tempfile, shutil, threading, logging
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from pathlib import Path
+from html import escape
+from urllib.parse import urlparse
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request, HTTPException, UploadFile
+from fastapi.responses import (
+    HTMLResponse,
+    FileResponse,
+    Response,
+    JSONResponse,
+    RedirectResponse,
+)
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import create_engine, Column, String, JSON, select, delete
+from sqlalchemy.orm import Session, declarative_base
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+import pyotp
+from PIL import Image, ImageOps
+
+os.chdir(Path(__file__).resolve().parent)
+load_dotenv()
+root = Path(os.getenv("NM_DATA", "data"))
+media = root / "media"
+media.mkdir(parents=True, exist_ok=True)
+base = (os.getenv("NM_URL") or os.getenv("RENDER_EXTERNAL_URL") or "http://127.0.0.1:8000").rstrip("/")
+preview = os.getenv("NM_PREVIEW") == "1"
+if preview:
+    secret = os.getenv("NM_PREVIEW_PASSWORD", "")
+    if len(secret) < 12 or secret == os.getenv("NM_PASSWORD") or not secret.isascii():
+        raise RuntimeError("Set a separate NM_PREVIEW_PASSWORD (12+ ASCII characters)")
+    preview_auth = b"Basic " + base64.b64encode(("preview:" + secret).encode())
+secure = base.startswith("https://")
+url = os.getenv("DATABASE_URL") or "sqlite:///" + str(root / "v6.db")
+if url.startswith(("postgres://", "postgresql://")):
+    url = "postgresql+psycopg://" + url.split("://", 1)[1]
+engine = create_engine(url, pool_pre_ping=True)
+Base = declarative_base()
+
+
+class Row(Base):
+    __tablename__ = "nm_records"
+    key = Column(String(150), primary_key=True)
+    data = Column(JSON, nullable=False)
+
+
+Base.metadata.create_all(engine)
+
+
+def get(s, key, default=None):
+    row = s.get(Row, key)
+    return json.loads(json.dumps(row.data)) if row else default
+
+
+def put(s, key, data):
+    s.merge(Row(key=key, data=data))
+
+
+def rows(s, prefix):
+    return [
+        i.data
+        for i in s.scalars(
+            select(Row).where(Row.key.startswith(prefix)).order_by(Row.key.desc())
+        )
+    ]
+
+
+def now():
+    return datetime.now(ZoneInfo("Asia/Almaty")).isoformat(timespec="seconds")
+
+
+def uid():
+    return secrets.token_hex(12)
+
+
+def sha(x):
+    return hashlib.sha256(x.encode()).hexdigest()
+
+
+def digest(d):
+    return sha(json.dumps(d, sort_keys=True, ensure_ascii=False))
+
+
+def check(ok, code=400):
+    if not ok:
+        raise HTTPException(code)
+
+
+ph = PasswordHasher()
+with Session(engine) as s, s.begin():
+    if not get(s, "version"):
+        for i, (ru, cat, img, kk) in enumerate(
+            json.loads(Path("models.json").read_text("utf8")), 1
+        ):
+            k = f"NM-{i:03}"
+            put(
+                s,
+                "p:" + k,
+                dict(
+                    id=k,
+                    ru=ru,
+                    kk=kk,
+                    cat=cat,
+                    files=["/" + img],
+                    state="live",
+                    views=0,
+                ),
+            )
+        put(s, "settings", json.loads(Path("defaults.json").read_text("utf8")))
+        put(s, "stats", dict(visit=0, wa=0, tel=0))
+        put(s, "version", 1)
+    if not get(s, "auth"):
+        pw = os.getenv("NM_PASSWORD", "")
+        if len(pw) < 12:
+            raise RuntimeError("NM_PASSWORD: kamida 12 belgi")
+        put(s, "auth", dict(hash=ph.hash(pw), generation=uid()))
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/assets", StaticFiles(directory="assets"))
+lock = threading.RLock()
+hits = {}
+
+
+def limit(key, n):
+    t = time.time()
+    hits[key] = [x for x in hits.get(key, []) if x > t - 60]
+    check(len(hits[key]) < n, 429)
+    hits[key].append(t)
+
+
+def identity(s, r):
+    token = r.cookies.get("nm", "")
+    key = "s:" + sha(token)
+    user = get(s, key, {})
+    if user.get("until", 0) < time.time():
+        user = {}
+    admin = user.get("gen") == get(s, "auth")["generation"]
+    return key, user, admin
+
+
+def cookie(resp, token):
+    resp.set_cookie(
+        "nm", token, httponly=True, secure=secure, samesite="lax", max_age=2592000
+    )
+    return resp
+
+
+@app.middleware("http")
+async def guard(r, call):
+    if r.method == "GET" and r.url.path == "/healthz":
+        return Response("ok", media_type="text/plain")
+    if preview and not secrets.compare_digest(
+        r.headers.get("authorization", "").encode(), preview_auth
+    ):
+        return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="NUR METAL PREVIEW"', "Cache-Control": "no-store"})
+    if r.method == "POST":
+        if (
+            r.headers.get("x-nm") != "6"
+            or r.headers.get("origin", base) != base
+            or r.headers.get("sec-fetch-site", "same-origin")
+            not in ["same-origin", "none"]
+        ):
+            return Response(status_code=403)
+        if (
+            not r.headers.get("content-length", "").isdigit()
+            or int(r.headers["content-length"]) > 85000000
+        ):
+            return Response(status_code=413)
+    res = await call(r)
+    if preview:
+        res.headers["X-Robots-Tag"] = "noindex, nofollow"
+        res.headers["Cache-Control"] = "private, no-store"
+    res.headers.update(
+        {
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.google.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        }
+    )
+    if not r.url.path.startswith("/assets"):
+        res.headers["Cache-Control"] = "private, no-store"
+    if secure:
+        res.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return res
+
+
+def audit(s, op, oid=""):
+    put(s, "a:" + now() + uid(), dict(time=now(), op=op, id=oid))
+
+
+def visible(x):
+    return x["state"] == "live" and (x.get("start") or "0") <= now()[:10] <= (
+        x.get("end") or "9999"
+    )
+
+
+@app.get("/api/state")
+def state(r: Request):
+    with lock, Session(engine) as s, s.begin():
+        key, u, admin = identity(s, r)
+        token = None
+        if not u:
+            token = secrets.token_urlsafe(32)
+            u = dict(owner=uid(), until=time.time() + 2592000)
+            put(s, "s:" + sha(token), u)
+        staff = admin and r.query_params.get("staff") == "1"
+        products = rows(s, "p:")[::-1]
+        orders = (
+            rows(s, "o:") if staff else [get(s, "o:" + i) for i in u.get("ids", [])]
+        )
+        reviews = []
+        for review in rows(s, "r:"):
+            if staff or review.get("published"):
+                reviews.append(review)
+        if not staff:
+            orders = [
+                {
+                    k: v
+                    for k, v in o.items()
+                    if k not in ("private", "secret", "costs", "owner")
+                }
+                for o in orders
+                if o
+            ]
+            products = list(filter(visible, products))
+        d = dict(
+            admin=admin,
+            staff=staff,
+            products=products,
+            orders=sorted(orders, key=lambda o: o["created"], reverse=True),
+            reviews=reviews,
+            config=get(s, "settings"),
+            today=now()[:10],
+            profile=u.get("profile", {}),
+            saved=u.get("saved", []),
+            fav=u.get("fav", []),
+        )
+        if not staff:
+            d["config"].pop("terms", None)
+        if staff:
+            d.update(
+                legacy=bool(get(s, "legacy")),
+                stats=get(s, "stats"),
+                audit=rows(s, "a:")[:150],
+                otp=bool(os.getenv("NM_TOTP")),
+            )
+        resp = JSONResponse(d)
+        return cookie(resp, token) if token else resp
+
+
+def quote(p, c, d):
+    from decimal import Decimal, ROUND_HALF_UP
+
+    w, h = (Decimal(str(d[k])) for k in ("width", "height"))
+    check(
+        0 < w <= 100
+        and 0 < h <= 100
+        and w.as_tuple().exponent >= -2
+        and h.as_tuple().exponent >= -2
+    )
+    area = w * h
+    add = sum(
+        int(x.rsplit("=", 1)[1])
+        for x in c["extras"].splitlines()
+        if x and x in d.get("extras", [])
+    )
+    rate = p.get("rate")
+    rates = [rate] if rate else [c["low"], c["high"]] if p["cat"] == "g" else []
+    return dict(
+        area=float(area),
+        prices=[
+            int(
+                (
+                    area * int(v) * (100 - int(p.get("discount") or 0)) / 100 + add
+                ).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+            )
+            for v in rates
+        ],
+        add=add,
+    )
+
+
+def clean(d):
+    check(isinstance(d, dict) and len(json.dumps(d, ensure_ascii=False)) < 60000)
+    return {k: str(v).strip()[:5000] for k, v in d.items() if isinstance(v, (int, str))}
+
+
+def amount(v):
+    n = int(v)
+    check(0 < n <= 10**12)
+    return n
+
+
+def verified(user, pw):
+    try:
+        return ph.verify(user["hash"], pw)
+    except VerifyMismatchError:
+        return False
+
+
+@app.post("/api/{op}")
+def action(op: str, r: Request, d: dict):
+    try:
+        with lock, Session(engine) as s, s.begin():
+            return execute(s, r, op, d)
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        ArithmeticError,
+        IndexError,
+        AttributeError,
+    ):
+        raise HTTPException(400)
+
+
+def execute(s, r, op, d):
+    ip = r.client.host
+    key, u, admin = identity(s, r)
+    check(u, 401)
+    limit((ip, "all"), 240)
+    auth = get(s, "auth")
+    oid = str(d.get("id", ""))
+    c = get(s, "settings")
+    if op == "login":
+        limit((ip, op), 6)
+        otp = os.getenv("NM_TOTP")
+        ok = verified(auth, d["password"]) and (
+            not otp or pyotp.TOTP(otp).verify(d.get("otp", ""))
+        )
+        audit(s, "login" if ok else "login-error")
+        if not ok:
+            return JSONResponse({}, 401)
+        token = secrets.token_urlsafe(32)
+        u.update(gen=auth["generation"], until=time.time() + 28800)
+        put(s, "s:" + sha(token), u)
+        s.execute(delete(Row).where(Row.key == key))
+        return cookie(JSONResponse({}), token)
+    if op == "logout":
+        s.execute(delete(Row).where(Row.key == key))
+        return {}
+    if op in ("profile", "fav", "saved"):
+        if op == "profile":
+            u[op] = clean(d)
+        elif op == "fav":
+            u[op] = list(set(u.get(op, [])) ^ {oid})
+        else:
+            u[op] = ([clean(d)] + u.get(op, []))[:15]
+        put(s, key, u)
+        return {}
+    if op == "event":
+        k = d["event"]
+        if k == "view":
+            p = get(s, "p:" + oid)
+            check(p and visible(p))
+            p["views"] += 1
+            put(s, "p:" + oid, p)
+        else:
+            stats = get(s, "stats")
+            check(k in stats)
+            stats[k] += 1
+            put(s, "stats", stats)
+        return {}
+    if op == "recover":
+        limit((ip, op), 10)
+        o = get(s, "o:" + oid)
+        check(o and secrets.compare_digest(o["secret"], sha(d["code"])), 403)
+        u["ids"] = list(set(u.get("ids", []) + [oid]))
+        put(s, key, u)
+        return {}
+    if op in ["config", "product", "password", "moderate"]:
+        check(admin, 403)
+        audit(s, op, oid)
+        if op == "password":
+            check(verified(auth, d["old"]) and len(d["password"]) >= 12)
+            put(s, "auth", dict(hash=ph.hash(d["password"]), generation=uid()))
+        elif op == "moderate":
+            v = get(s, "r:" + oid)
+            v.update(reply=clean(d)["reply"], published=d.get("published") == True)
+            put(s, "r:" + oid, v)
+        elif op == "config":
+            c.update({k: v for k, v in clean(d).items() if k in c})
+            check(
+                not c["logo"]
+                or re.fullmatch(
+                    r"/(?:assets|file)/[a-zA-Z0-9_-]+[.](?:webp|svg)", c["logo"]
+                )
+            )
+            check(
+                all(len(line.split("|")) == 4 for line in c["faq"].splitlines() if line)
+            )
+            check(
+                amount(c["high"]) >= amount(c["low"])
+                and re.fullmatch(r"\d{10,15}", c["wa"])
+                and re.fullmatch(r"\d{10,15}", c["phone"])
+            )
+            for k, domain in [("tiktok", "tiktok.com"), ("kaspi", "kaspi.kz")]:
+                if c[k]:
+                    a = urlparse(c[k])
+                    check(
+                        a.scheme == "https"
+                        and (a.hostname == domain or a.hostname.endswith("." + domain))
+                        and "\\" not in c[k]
+                    )
+            for x in c["extras"].splitlines():
+                if x:
+                    amount(x.rsplit("=", 1)[1])
+            for x in c["colors"].splitlines():
+                check(re.fullmatch("#[0-9a-fA-F]{6}", x))
+            check(c["colors"] and c["cities"] and c["paints"])
+            put(s, "settings", c)
+        else:
+            if oid:
+                check(re.fullmatch("NM-[A-F0-9]{3,12}", oid))
+            if not oid:
+                oid = "NM-" + secrets.token_hex(3).upper()
+            p = get(s, "p:" + oid, dict(views=0))
+            files = d["files"]
+            check(
+                isinstance(files, list)
+                and files
+                and all(
+                    re.fullmatch(
+                        r"/(assets/[\w-]+\.webp|file/[a-f0-9]+\.(webp|mp4))", f
+                    )
+                    for f in files
+                )
+            )
+            p.update(
+                {
+                    k: v
+                    for k, v in clean(d).items()
+                    if k
+                    in "cat state kk ru price rate discount days material thick size warranty colors paint details start end".split()
+                }
+            )
+            check(p["cat"] in "g n m c d w work before video appeal promo news".split())
+            check(
+                all(
+                    re.fullmatch("#[0-9a-fA-F]{6}", x)
+                    for x in p.get("colors", "").splitlines()
+                )
+            )
+            p.update(files=files, id=oid)
+            check(p["kk"] and p["ru"] and int(p.get("discount") or 0) in range(101))
+            if p.get("rate"):
+                amount(p["rate"])
+            if p.get("price"):
+                amount(p["price"])
+            put(s, "p:" + oid, p)
+        return {}
+    file = d.get("file", "")
+    if file:
+        check(op in ("stage", "review", "message", "order"))
+        f = get(s, "f:" + Path(file).name)
+        check(
+            f
+            and f["by"] == u["owner"]
+            and not f.get("oid")
+            and file == "/file/" + Path(file).name
+        )
+    if op == "order":
+        limit((ip, op), 8)
+        p = get(s, "p:" + d["model"])
+        check(
+            isinstance(d.get("extras", []), list)
+            and all(x in c["extras"].splitlines() for x in d.get("extras", []))
+        )
+        check(
+            p
+            and visible(p)
+            and d.get("consent")
+            and re.fullmatch(r"\+?[0-9 ()-]{10,25}", d["phone"])
+            and 10 <= len(re.sub(r"\D", "", d["phone"])) <= 15
+            and d["name"].strip()
+        )
+        oid = "N" + secrets.token_hex(5).upper()
+        code = secrets.token_urlsafe(24)
+        detail = {
+            k: v
+            for k, v in clean(d).items()
+            if k
+            in "name phone city address model width height color material thick paint design note when file consent".split()
+        }
+        detail.update(
+            extras=d.get("extras", []),
+            kk=p["kk"],
+            ru=p["ru"],
+            image=p["files"][0],
+            days=p.get("days") or c["days"],
+            **quote(p, c, d),
+        )
+        o = dict(
+            id=oid,
+            secret=sha(code),
+            detail=detail,
+            created=now(),
+            step=0,
+            events=[dict(step=0, time=now())],
+            chat=[],
+            docs=[],
+            payments=[],
+            costs=[],
+            total=0,
+            due="",
+            private="",
+            reviewed=False,
+        )
+        u["ids"] = u.get("ids", []) + [oid]
+        put(s, key, u)
+    else:
+        o = get(s, "o:" + oid)
+        check(o and (admin or oid in u.get("ids", [])), 403)
+        staff = admin and d.get("staff") == True
+        if staff:
+            audit(s, op, oid)
+        else:
+            check(oid in u.get("ids", []), 403)
+        if op == "message":
+            limit((ip, op), 35)
+            body = clean(d).get("body", "")
+            check(body or file)
+            o["chat"].append(
+                dict(
+                    body=body,
+                    file=file,
+                    time=now(),
+                    staff=staff,
+                    seen=False,
+                    history=[],
+                )
+            )
+        elif op == "read":
+            for m in o["chat"]:
+                if m["staff"] != staff:
+                    m["seen"] = True
+        elif op == "edit":
+            m = o["chat"][int(d["index"])]
+            check(m["staff"] == staff and d["body"].strip(), 403)
+            m["history"].append([now(), m["body"]])
+            m.update(body=clean(d)["body"], seen=False)
+        elif op == "approve":
+            doc = o["docs"][-1]
+            check(
+                not staff
+                and not doc.get("approved")
+                and digest(doc["body"]) == doc["hash"] == d["hash"]
+            )
+            doc["approved"] = now()
+            audit(s, "approve " + doc["hash"], oid)
+        elif op == "review":
+            check(
+                not staff
+                and o["step"] == 10
+                and not o["reviewed"]
+                and 1 <= int(d["stars"]) <= 5
+                and d["body"].strip()
+            )
+            put(
+                s,
+                "r:" + oid,
+                dict(
+                    id=oid,
+                    model=o["detail"]["model"],
+                    stars=int(d["stars"]),
+                    body=clean(d)["body"],
+                    file=file,
+                ),
+            )
+            o["reviewed"] = True
+        else:
+            check(staff, 403)
+            if op == "stage":
+                step = int(d["step"])
+                check(0 <= step <= 10)
+                if step == 4:
+                    check(o["docs"] and o["docs"][-1].get("approved"))
+                if d["due"]:
+                    datetime.strptime(d["due"], "%Y-%m-%d")
+                if int(d["total"] or 0) != o["total"]:
+                    audit(s, "total " + str(o["total"]) + " -> " + str(d["total"]), oid)
+                o.update(
+                    step=step,
+                    due=d["due"],
+                    private=clean(d)["private"],
+                    total=int(d["total"] or 0),
+                )
+                check(o["total"] >= sum(x["amount"] for x in o["payments"]))
+                o["events"].append(dict(step=step, time=now(), file=file))
+            elif op == "money":
+                k = d["kind"]
+                n = amount(d["amount"])
+                check(
+                    k
+                    in [
+                        "advance",
+                        "payment",
+                        "refund",
+                        "metal",
+                        "labor",
+                        "delivery",
+                        "other",
+                    ]
+                    and d["confirm"]
+                )
+                payment = k in ["advance", "payment", "refund"]
+                if k == "refund":
+                    n = -n
+                if payment:
+                    check(
+                        0 <= sum(x["amount"] for x in o["payments"]) + n <= o["total"]
+                    )
+                o["payments" if payment else "costs"].append(
+                    dict(kind=k, time=now(), amount=n, note=clean(d).get("note", ""))
+                )
+                audit(s, k + " " + str(n), oid)
+            elif op == "document":
+                check(o["total"] and d["terms"].strip())
+                check(o["due"] and d["start"])
+                body = dict(
+                    number=oid + "-" + str(len(o["docs"]) + 1),
+                    time=now(),
+                    detail=o["detail"],
+                    total=o["total"],
+                    paid=sum(x["amount"] for x in o["payments"]),
+                    due=o["due"],
+                    terms=clean(d)["terms"],
+                    company=c["company"],
+                    phone=c["phone"],
+                    start=d["start"],
+                    warranty=c["warranty"],
+                )
+                o["docs"].append(dict(body=body, hash=digest(body)))
+            else:
+                raise HTTPException(404)
+    if file:
+        f["oid"] = oid
+        put(s, "f:" + Path(file).name, f)
+    put(s, "o:" + oid, o)
+    return dict(id=oid, code=code) if op == "order" else {}
+
+
+@app.post("/upload")
+def upload(r: Request, file: UploadFile, public: bool = False):
+    with Session(engine) as s:
+        _, u, admin = identity(s, r)
+        check(u and (admin or not public), 403)
+        limit((r.client.host, "upload"), 18 if admin else 4)
+    check(file.size and file.size <= 80000000, 413)
+    name = uid()
+    head = file.file.read(32)
+    file.file.seek(0)
+    if head.startswith(b"%PDF-") and not public:
+        name += ".pdf"
+        with open(media / name, "wb") as out:
+            shutil.copyfileobj(file.file, out)
+    elif head[4:8] == b"ftyp" or head.startswith(bytes.fromhex("1a45dfa3")):
+        name += ".mp4"
+        ff = shutil.which("ffmpeg")
+        if not ff:
+            import imageio_ffmpeg
+
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in"
+            with open(src, "wb") as out:
+                shutil.copyfileobj(file.file, out)
+            try:
+                subprocess.run(
+                    [
+                        ff,
+                        "-v",
+                        "error",
+                        "-nostdin",
+                        "-protocol_whitelist",
+                        "file",
+                        "-f",
+                        "mov" if head[4:8] == b"ftyp" else "matroska",
+                        "-i",
+                        str(src),
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "0:a:0?",
+                        "-vf",
+                        "scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:v",
+                        "libx264",
+                        "-threads",
+                        "2",
+                        "-preset",
+                        "veryfast",
+                        "-crf",
+                        "25",
+                        "-c:a",
+                        "aac",
+                        "-movflags",
+                        "+faststart",
+                        str(media / name),
+                    ],
+                    check=True,
+                    timeout=240,
+                )
+            except (subprocess.SubprocessError, OSError):
+                (media / name).unlink(missing_ok=True)
+                raise HTTPException(415)
+    else:
+        name += ".webp"
+        try:
+            with Image.open(file.file, formats=["JPEG", "PNG", "WEBP"]) as im:
+                check(im.width * im.height <= 36000000)
+                im.thumbnail((1920, 1920))
+                ImageOps.exif_transpose(im).convert("RGB").save(
+                    media / name, quality=86
+                )
+        except (OSError, ValueError, Image.DecompressionBombError):
+            raise HTTPException(415)
+    with lock, Session(engine) as s, s.begin():
+        put(s, "f:" + name, dict(by=u["owner"], public=public, time=now()))
+    return dict(file="/file/" + name)
+
+
+@app.get("/file/{name}")
+def file(name: str, r: Request):
+    with Session(engine) as s:
+        f = get(s, "f:" + name)
+        check(f, 404)
+        _, u, a = identity(s, r)
+        review = get(s, "r:" + f.get("oid", ""), {})
+        check(
+            f["public"]
+            or a
+            or f["by"] == u.get("owner")
+            or f.get("oid") in u.get("ids", [])
+            or (review.get("published") and review.get("file") == "/file/" + name),
+            403,
+        )
+        return FileResponse(
+            media / name, filename="document.pdf" if name.endswith(".pdf") else None
+        )
+
+
+@app.get("/admin/backup")
+def backup(r: Request):
+    with lock, Session(engine) as s:
+        check(identity(s, r)[2], 403)
+        buf = tempfile.SpooledTemporaryFile(max_size=5000000)
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(
+                "records.json",
+                json.dumps(
+                    {
+                        x.key: x.data
+                        for x in s.scalars(select(Row))
+                        if not x.key.startswith("s:")
+                    }
+                ),
+            )
+            for f in media.iterdir():
+                if f.is_file():
+                    z.write(f, "media/" + f.name)
+        buf.seek(0)
+        from fastapi.responses import StreamingResponse
+
+        def chunks():
+            with buf:
+                while block := buf.read(65536):
+                    yield block
+
+        return StreamingResponse(
+            chunks(),
+            media_type="application/zip",
+            headers={"Content-Disposition": "attachment; filename=backup.zip"},
+        )
+
+
+@app.get("/admin/report.xlsx")
+def excel(r: Request):
+    from openpyxl import Workbook
+
+    with Session(engine) as s:
+        check(identity(s, r)[2], 403)
+        book = Workbook()
+        ws = book.active
+        ws.append(["ID", "Күні / Дата", "Түрі / Тип", "₸", "Ескерту / Заметка"])
+        orders = book.create_sheet("Тапсырыстар")
+        orders.append(
+            [
+                "ID",
+                "Баға / Цена",
+                "Төлем / Оплата",
+                "Қалдық / Остаток",
+                "Шығын / Расход",
+                "Нәтиже / Итог",
+            ]
+        )
+        for o in rows(s, "o:"):
+            paid = sum(x["amount"] for x in o["payments"])
+            cost = sum(x["amount"] for x in o["costs"])
+            orders.append(
+                [o["id"], o["total"], paid, o["total"] - paid, cost, paid - cost]
+            )
+            for x in o["payments"] + o["costs"]:
+                ws.append([o["id"], x["time"], x["kind"], x["amount"], "'" + x["note"]])
+        buf = io.BytesIO()
+        book.save(buf)
+        return Response(
+            buf.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+
+@app.get("/robots.txt")
+def robots():
+    return Response(
+        "User-agent: *\nDisallow: /admin/\nDisallow: /api/\nDisallow: /file/\nSitemap: "
+        + base
+        + "/sitemap.xml",
+        media_type="text/plain",
+    )
+
+
+@app.get("/sitemap.xml")
+def sitemap():
+    return Response(
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        + "".join("<url><loc>" + base + x + "</loc></url>" for x in ["/", "/ru/"])
+        + "</urlset>",
+        media_type="application/xml",
+    )
+
+
+@app.get("/google8f09b77cfb146895.html")
+def verify():
+    return FileResponse("google8f09b77cfb146895.html")
+
+
+@app.get("/admin/")
+@app.get("/login")
+@app.get("/ru/")
+@app.get("/")
+def home(r: Request):
+    with Session(engine) as s:
+        if r.url.path == "/admin/" and not identity(s, r)[2]:
+            return RedirectResponse("/login")
+        c = get(s, "settings")
+        ru = r.url.path == "/ru/"
+        title = (
+            (
+                "Ворота на заказ Шымкент • Навесы и сварочные работы"
+                if ru
+                else "Қақпа жасау • Шымкент, Алматы | Темір қақпа және бастырма"
+            )
+            + " | "
+            + c["company"]
+        )
+        desc = (
+            "Металлические ворота Шымкент, изготовление ворот Алматы. Навесы Шымкент. Доставка и монтаж."
+            if ru
+            else "Қақпа Шымкент және Алматы. Бастырма, дәнекерлеу жұмыстары. Жеткізу мен орнату бағаға кіреді."
+        )
+        schema = [
+            {
+                "@context": "https://schema.org",
+                "@type": "LocalBusiness",
+                "name": c["company"],
+                "url": base,
+                "telephone": "+" + c["phone"],
+                "areaServed": c["cities"].splitlines(),
+            }
+        ]
+        for p in rows(s, "p:"):
+            if visible(p) and p["cat"] in ["g", "n", "m", "c", "d", "w"]:
+                schema.append(
+                    {
+                        "@context": "https://schema.org",
+                        "@type": "Product",
+                        "name": p["ru" if ru else "kk"],
+                        "sku": p["id"],
+                        "image": base + p["files"][0],
+                    }
+                )
+        html = Path("front.html").read_text("utf8")
+        for k, v in dict(
+            title=title,
+            desc=desc,
+            base=base,
+            path="/ru/" if ru else "/",
+            lang="ru" if ru else "kk",
+        ).items():
+            html = html.replace("@" + k + "@", escape(v))
+        return HTMLResponse(
+            html.replace(
+                "@schema@",
+                json.dumps(schema, ensure_ascii=False).replace("<", r"\u003c"),
+            )
+        )
+
+
+@app.get("/admin/legacy")
+def legacy(r: Request):
+    with Session(engine) as s:
+        check(identity(s, r)[2], 403)
+        return Response(
+            json.dumps(get(s, "legacy", {}), ensure_ascii=False, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": "attachment; filename=V5.json"},
+        )
+
+
+@app.get("/kk.html")
+def kk():
+    return RedirectResponse("/", 301)

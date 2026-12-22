@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: nur-metal-v6
+    runtime: python
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: "off"
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1 --no-access-log
+    healthCheckPath: /robots.txt
+    disk:
+      name: nur-media
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NM_DATA
+        value: /var/data
+      - key: DATABASE_URL
+        sync: false
+      - key: NM_URL
+        sync: false
+      - key: NM_PASSWORD
+        sync: false

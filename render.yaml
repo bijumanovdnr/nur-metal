@@ -1,0 +1,20 @@
+# Demo only. Data and uploads are temporary.
+services:
+  - type: web
+    name: nur-metal-v6-preview
+    runtime: python
+    plan: free
+    branch: v6-premium
+    autoDeployTrigger: commit
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python -m uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1 --no-access-log
+    healthCheckPath: /healthz
+    envVars:
+      - key: NM_PREVIEW
+        value: "1"
+      - key: NM_PREVIEW_PASSWORD
+        sync: false
+      - key: NM_PASSWORD
+        sync: false
+      - key: NM_DATA
+        value: /tmp/nur-metal-preview
