@@ -181,7 +181,7 @@ async def guard(r, call):
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "X-Frame-Options": "DENY",
-            "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.google.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data: https://raw.githubusercontent.com; media-src 'self' blob: https://raw.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.google.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         }
     )
     if not r.url.path.startswith("/assets"):
@@ -231,6 +231,7 @@ def state(r: Request):
             ]
             products = list(filter(visible, products))
         d = dict(
+            catalogReady=bool(staff and os.getenv("NM_CATALOG_TOKEN")),
             admin=admin,
             staff=staff,
             products=products,
@@ -329,6 +330,13 @@ def execute(s, r, op, d):
     auth = get(s, "auth")
     oid = str(d.get("id", ""))
     c = get(s, "settings")
+    if op == "publish":
+        check(admin, 403)
+        limit((ip, op), 6)
+        snapshot = catalogue(s)
+        publish_catalog(s, snapshot)
+        audit(s, op)
+        return {"published": snapshot["published"]}
     if op == "login":
         limit((ip, op), 6)
         otp = os.getenv("NM_TOTP")
@@ -338,6 +346,7 @@ def execute(s, r, op, d):
         audit(s, "login" if ok else "login-error")
         if not ok:
             return JSONResponse({}, 401)
+        restore_public(s)
         token = secrets.token_urlsafe(32)
         u.update(gen=auth["generation"], until=time.time() + 28800)
         put(s, "s:" + sha(token), u)
@@ -734,6 +743,8 @@ def upload(r: Request, file: UploadFile, public: bool = False):
 @app.get("/file/{name}")
 def file(name: str, r: Request):
     with Session(engine) as s:
+        if re.fullmatch(r"[a-f0-9]+\.(webp|mp4)", name) and get(s, "remote:" + name):
+            return RedirectResponse(RAW + "/published/" + name)
         f = get(s, "f:" + name)
         check(f, 404)
         _, u, a = identity(s, r)
@@ -922,3 +933,114 @@ def legacy(r: Request):
 @app.get("/kk.html")
 def kk():
     return RedirectResponse("/", 301)
+
+# Only a deliberate, authenticated publication changes the public catalogue.
+PUBLIC_CONFIG = "company phone wa kaspi tiktok logo cities address hours experience days low high colors paints materials extras warranty faq".split()
+PUBLIC_ITEM = "id cat kk ru price rate discount days material thick size warranty colors paint details files".split()
+
+
+def catalogue(s):
+    def asset(path):
+        if re.fullmatch(r"/assets/[\w-]+\.(webp|svg)", path):
+            return path
+        check(re.fullmatch(r"/file/[a-f0-9]+\.(webp|mp4)", path))
+        name = Path(path).name
+        check(get(s, "remote:" + name) or (get(s, "f:" + name, {}).get("public") and (media / name).is_file()))
+        return "/published/" + name
+
+    settings = get(s, "settings")
+    config = {k: settings[k] for k in PUBLIC_CONFIG}
+    if config["logo"]:
+        config["logo"] = asset(config["logo"])
+    products = []
+    for p in reversed(rows(s, "p:")):
+        if visible(p):
+            item = {k: p[k] for k in PUBLIC_ITEM if k in p}
+            item["files"] = [asset(path) for path in p["files"]]
+            products.append(item)
+    check(any(p["cat"] in ("g","n","m","c","d","w") for p in products))
+    return dict(config=config, products=products, published=now())
+
+
+
+# A separate branch keeps the public catalogue independent of app deployments.
+from urllib.request import Request as GitRequest, urlopen
+from urllib.error import HTTPError, URLError
+
+REPO = "bijumanovdnr/nur-metal"
+RAW = "https://raw.githubusercontent.com/" + REPO + "/catalog"
+BRANCH = "catalog"
+
+
+def gh(path, data=None, method=None):
+    token = os.getenv("NM_CATALOG_TOKEN", "").strip()
+    headers = {"Accept": "application/vnd.github+json", "Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = GitRequest("https://api.github.com/repos/" + REPO + path,
+                         data=None if data is None else json.dumps(data).encode(),
+                         headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=22) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        raise HTTPException(409 if exc.code in (409, 422) else 424 if exc.code in (401,403,404) else 502) from None
+    except (URLError, OSError, ValueError):
+        raise HTTPException(502) from None
+
+
+def head():
+    return gh("/git/ref/heads/" + BRANCH)["object"]["sha"]
+
+
+def restore_public(s):
+    if get(s, "catalog-head"):
+        return
+    revision = head()
+    info = gh("/contents/catalog.json?ref=" + revision)
+    snap = json.loads(base64.b64decode(info["content"]))
+    def restore_file(path):
+        if path.startswith("/published/"):
+            name = Path(path).name
+            check(re.fullmatch(r"[a-f0-9]+\.(webp|mp4)", name))
+            put(s, "remote:" + name, True)
+            return "/file/" + name
+        return path
+    c = get(s, "settings")
+    c.update({k: snap["config"][k] for k in PUBLIC_CONFIG})
+    c["logo"] = restore_file(c["logo"])
+    put(s, "settings", c)
+    s.execute(delete(Row).where(Row.key.startswith("p:")))
+    for p in snap["products"]:
+        p["files"] = [restore_file(f) for f in p["files"]]
+        put(s, "p:" + p["id"], dict(p, state="live", views=0))
+    put(s, "catalog-head", revision)
+
+
+def publish_catalog(s, snapshot):
+    check(os.getenv("NM_CATALOG_TOKEN", "").strip(), 424)
+    revision = get(s, "catalog-head")
+    check(revision and head() == revision, 409)
+    tree = gh("/git/commits/" + revision)["tree"]["sha"]
+    content = json.dumps(snapshot, ensure_ascii=False)
+    check(len(content.encode()) < 950000, 413)
+    changes = [dict(path="catalog.json", mode="100644", type="blob", content=content)]
+    files = {snapshot["config"]["logo"]}
+    for p in snapshot["products"]:
+        files.update(p["files"])
+    for path in sorted(files):
+        if not path.startswith("/published/"):
+            continue
+        name = Path(path).name
+        if get(s, "remote:" + name):
+            continue
+        check((media / name).stat().st_size <= 16000000, 413)
+        encoded = base64.b64encode((media / name).read_bytes()).decode()
+        blob = gh("/git/blobs", dict(content=encoded, encoding="base64"))
+        changes.append(dict(path="published/" + name, mode="100644", type="blob", sha=blob["sha"]))
+        put(s, "remote:" + name, True)
+    updated = gh("/git/trees", dict(base_tree=tree, tree=changes))
+    commit = gh("/git/commits", dict(tree=updated["sha"], parents=[revision],
+                                   message="Publish NUR METAL catalogue"))
+    gh("/git/refs/heads/" + BRANCH, dict(sha=commit["sha"], force=False), "PATCH")
+    put(s, "catalog-head", commit["sha"])

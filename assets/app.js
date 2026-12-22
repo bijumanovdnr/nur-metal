@@ -227,6 +227,9 @@ function error(x) {
   console.error(x);
   toast(
     {
+      424: "Render · NM_CATALOG_TOKEN тексеріңіз|Проверьте NM_CATALOG_TOKEN в Render",
+      409: "Каталог өзгерді. Қайта кіріңіз|Каталог изменился. Войдите заново",
+      502: "GitHub уақытша қолжетімсіз|GitHub временно недоступен",
       401: "Кіру деректерін тексеріңіз|Проверьте вход",
       403: "Рұқсат жоқ|Нет доступа",
       429: "Бір минут күтіңіз|Подождите минуту",
@@ -282,7 +285,7 @@ const lang = () => B("lang", ru ? "RU ⌄" : "KZ ⌄", "", "plain"),
 const why = () => [
   [
     "award",
-    C.experience + t(" жыл тәжірибе| года опыта"),
+    C.experience + t(" жыл тәжірибе| лет опыта"),
     "Металл конструкциялары|Металлоконструкции",
   ],
   ["clock", days(), "Өндіріс мерзімі|Срок изготовления"],
@@ -929,7 +932,7 @@ const quick = () =>
   );
 function panel(n = tab) {
   tab = n;
-  app.innerHTML = `<header>${brand()}${lang()}${A(ru ? "/ru/" : "/", "Сайт ↗", "btn")}${B("logout", t("Шығу|Выход"))}</header><section class="panel">${row(join(menus.map((m, i) => B("tab", t(m), i, i === tab ? "gold" : ""))))}<h2>${t(menus[n])}</h2>${[dashboard, items, requests, finance, settings][n]()}</section>`;
+  app.innerHTML = `<header>${brand()}${lang()}${A("https://nur-metal.onrender.com/" + (ru ? "ru/" : ""), "Сайт ↗", "btn")}${B("logout", t("Шығу|Выход"))}</header><section class="panel">${row(B("publish",t("Сайтқа жариялау|Опубликовать на сайте"),"", "gold") + A("/admin/backup","Backup ZIP","btn"))}<p id="publication" role="status">${D.catalogReady ? t("Алдымен сақтап, содан кейін жариялаңыз. Тек жарияланған каталог тұрақты сақталады. Тапсырыстар WhatsApp арқылы келеді.|Сначала сохраните изменения, затем опубликуйте. Постоянно хранится только опубликованный каталог. Заказы поступают в WhatsApp.") : t("Жариялау үшін Render ортасына NM_CATALOG_TOKEN қосыңыз.|Для публикации добавьте NM_CATALOG_TOKEN в Render.")}</p>${row(join(menus.map((m, i) => B("tab", t(m), i, i === tab ? "gold" : ""))))}<h2>${t(menus[n])}</h2>${[dashboard, items, requests, finance, settings][n]()}</section>`;
 }
 const metrics = (a) =>
     grid(
@@ -1397,6 +1400,17 @@ async function click(a, v, n) {
       );
       window.print();
       break;
+    }
+    case "publish": {
+      if (!D.catalogReady) return error(Error("424"));
+      if (!confirm(t("Сақталған баға, байланыс деректері және белсенді үлгілер негізгі сайтқа шығады. Фотолар GitHub тарихында ашық сақталады. Жариялайсыз ба?|Сохранённые цены, контакты и активные модели появятся на основном сайте. Материалы останутся в открытой истории GitHub. Опубликовать?"))) return;
+      n.disabled = true;
+      try {
+        const result = await api("publish", {});
+        document.querySelector("#publication").textContent = t("Жарияланды. Сайт бірнеше минутта жаңарады · |Опубликовано. Сайт обновится через несколько минут · ") + result.published;
+        toast("Сайтқа жарияланды|Опубликовано на сайте");
+      } finally { n.disabled = false; }
+      return;
     }
     case "logout":
       await api("logout", {});
