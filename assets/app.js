@@ -220,6 +220,7 @@ async function api(op, d) {
         }
       : {}),
   });
+  if (r.status === 401 && admin && op === "state?staff=1") location.replace("/login");
   if (!r.ok) throw Error(r.status);
   return r.json();
 }
@@ -1414,7 +1415,7 @@ async function click(a, v, n) {
     }
     case "logout":
       await api("logout", {});
-      location.replace(ru ? "/ru/" : "/");
+      location.replace("/login");
       break;
     case "tab":
       await load();
@@ -1572,18 +1573,20 @@ document.onsubmit = async (ev) => {
   }
 };
 async function init() {
-  await load();
   if (login) {
+    C = {company:"NUR METAL", logo:""};
     app.innerHTML =
       '<section class="login">' +
       row(brand() + lang()) +
       '<form id="login">' +
       F("password", "", "password", true) +
-      F("otp") +
+      (document.documentElement.dataset.otp === "1" ? F("otp") : "") +
       submit("Кіру|Войти") +
       "</form></section>";
+    $("#login input[name=password]").autocomplete = "current-password";
     return;
   }
+  await load();
   if (admin) panel();
   else {
     home();

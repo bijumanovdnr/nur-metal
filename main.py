@@ -32,11 +32,6 @@ media = root / "media"
 media.mkdir(parents=True, exist_ok=True)
 base = (os.getenv("NM_URL") or os.getenv("RENDER_EXTERNAL_URL") or "http://127.0.0.1:8000").rstrip("/")
 preview = os.getenv("NM_PREVIEW") == "1"
-if preview:
-    secret = os.getenv("NM_PREVIEW_PASSWORD", "")
-    if len(secret) < 12 or secret == os.getenv("NM_PASSWORD") or not secret.isascii():
-        raise RuntimeError("Set a separate NM_PREVIEW_PASSWORD (12+ ASCII characters)")
-    preview_auth = b"Basic " + base64.b64encode(("preview:" + secret).encode())
 secure = base.startswith("https://")
 url = os.getenv("DATABASE_URL") or "sqlite:///" + str(root / "v6.db")
 if url.startswith(("postgres://", "postgresql://")):
@@ -155,10 +150,19 @@ def cookie(resp, token):
 async def guard(r, call):
     if r.method == "GET" and r.url.path == "/healthz":
         return Response("ok", media_type="text/plain")
-    if preview and not secrets.compare_digest(
-        r.headers.get("authorization", "").encode(), preview_auth
-    ):
-        return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="NUR METAL PREVIEW"', "Cache-Control": "no-store"})
+    if preview:
+        path = r.url.path
+        public = (r.method == "GET" and path in {
+            "/login", "/assets/app.js", "/assets/style.css", "/assets/n.svg"
+        }) or (r.method == "POST" and path == "/api/login")
+        if not public:
+            with Session(engine) as session:
+                signed_in = identity(session, r)[2]
+            if not signed_in:
+                headers = {"Cache-Control": "no-store"}
+                if r.method == "GET" and path in {"/", "/ru/", "/admin", "/admin/", "/kk.html"}:
+                    return RedirectResponse("/login", status_code=303, headers=headers)
+                return Response(status_code=401, headers=headers)
     if r.method == "POST":
         if (
             r.headers.get("x-nm") != "6"
@@ -325,6 +329,8 @@ def action(op: str, r: Request, d: dict):
 def execute(s, r, op, d):
     ip = r.client.host
     key, u, admin = identity(s, r)
+    if not u and op == "login":
+        u = dict(owner=uid())
     check(u, 401)
     limit((ip, "all"), 240)
     auth = get(s, "auth")
@@ -339,6 +345,8 @@ def execute(s, r, op, d):
         return {"published": snapshot["published"]}
     if op == "login":
         limit((ip, op), 6)
+        limit(("admin-login", "total"), 40)
+        check(isinstance(d.get("password"), str) and 0 < len(d["password"]) <= 1024, 401)
         otp = os.getenv("NM_TOTP")
         ok = verified(auth, d["password"]) and (
             not otp or pyotp.TOTP(otp).verify(d.get("otp", ""))
@@ -862,6 +870,17 @@ def verify():
 @app.get("/ru/")
 @app.get("/")
 def home(r: Request):
+    if r.url.path == "/login":
+        with Session(engine) as s:
+            if identity(s, r)[2]:
+                return RedirectResponse("/admin/", status_code=303)
+        otp = "1" if os.getenv("NM_TOTP") else "0"
+        return HTMLResponse(f"""<!doctype html><html lang="kk" data-otp="{otp}">
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="robots" content="noindex"><title>NUR METAL · Admin</title>
+        <link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/n.svg">
+        <script defer src="/assets/app.js?v=single1"></script>
+        <body><main id="app"></main><dialog></dialog><aside role="status"></aside><div id="paper"></div></body></html>""")
     with Session(engine) as s:
         if r.url.path == "/admin/" and not identity(s, r)[2]:
             return RedirectResponse("/login")
@@ -912,7 +931,7 @@ def home(r: Request):
         ).items():
             html = html.replace("@" + k + "@", escape(v))
         return HTMLResponse(
-            html.replace(
+            html.replace("/assets/app.js", "/assets/app.js?v=single1").replace(
                 "@schema@",
                 json.dumps(schema, ensure_ascii=False).replace("<", r"\u003c"),
             )
