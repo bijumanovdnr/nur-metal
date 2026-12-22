@@ -21,6 +21,9 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 import pyotp
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
+
+register_heif_opener(thumbnails=False)
 
 os.chdir(Path(__file__).resolve().parent)
 load_dotenv()
@@ -658,7 +661,9 @@ def upload(r: Request, file: UploadFile, public: bool = False):
         name += ".pdf"
         with open(media / name, "wb") as out:
             shutil.copyfileobj(file.file, out)
-    elif head[4:8] == b"ftyp" or head.startswith(bytes.fromhex("1a45dfa3")):
+    elif (head[4:8] == b"ftyp" and head[8:12] not in {
+        b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"heis", b"hevm", b"heim"
+    }) or head.startswith(bytes.fromhex("1a45dfa3")):
         name += ".mp4"
         ff = shutil.which("ffmpeg")
         if not ff:
@@ -713,13 +718,13 @@ def upload(r: Request, file: UploadFile, public: bool = False):
     else:
         name += ".webp"
         try:
-            with Image.open(file.file, formats=["JPEG", "PNG", "WEBP"]) as im:
+            with Image.open(file.file, formats=["JPEG", "PNG", "WEBP", "HEIF"]) as im:
                 check(im.width * im.height <= 36000000)
                 im.thumbnail((1920, 1920))
                 ImageOps.exif_transpose(im).convert("RGB").save(
                     media / name, quality=86
                 )
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
             raise HTTPException(415)
     with lock, Session(engine) as s, s.begin():
         put(s, "f:" + name, dict(by=u["owner"], public=public, time=now()))

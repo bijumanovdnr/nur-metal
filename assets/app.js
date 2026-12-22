@@ -135,6 +135,10 @@ const labels = {
   max: "Макс. ₸/м²",
 };
 const icons = {
+  photo: "M3 3h18v18H3zM3 17l6-6 4 4 3-3 5 5M15 7a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
+  camera: "M2 7h5l2-3h6l2 3h5v13H2zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  film: "M2 6h13v12H2zM15 10l7-4v12l-7-4z",
+  folder: "M2 5h7l2 2h11v13H2zM2 10h20",
   calc: "M5 2h14v20H5z M8 6h8M8 11h1m3 0h1m3 0h.1M8 15h1m3 0h1m3 0v4M8 19h1m3 0h1",
   wa: "M3 21l1.4-5A9.3 9.3 0 1 1 8 20z M8 7q-2 2 2 6t6 2l-2-2-1.5 1Q9 12 9 10l1-1z",
   phone: "M4 3l4 0 2 5-3 2q2 5 7 7l2-3 5 2v4Q5 23 3 5z",
@@ -177,7 +181,7 @@ const I = (k) =>
   media = (f, alt = "", zoom = true) =>
     !f
       ? ""
-      : f.endsWith(".mp4")
+      : isMovie(f)
         ? `<video playsinline controls preload="metadata" src="${e(f)}"></video>`
         : f.endsWith(".pdf")
           ? A(f, "PDF ↗", "btn")
@@ -239,7 +243,7 @@ async function load() {
   O = D.orders;
   if (admin && !D.staff) location.replace("/login");
 }
-function sendfile(file, pub = false) {
+function sendfile(file, pub = false, scope = dlg, prefix = "") {
   if (!file?.size) return Promise.resolve("");
   if (file.size > 80000000) throw Error("413");
   return new Promise((resolve, reject) => {
@@ -249,11 +253,14 @@ function sendfile(file, pub = false) {
     x.open("POST", "/upload?public=" + pub);
     x.setRequestHeader("X-NM", "6");
     x.upload.onprogress = (z) =>
-      document.querySelectorAll("progress").forEach((n) => {
+      scope.querySelectorAll("progress").forEach((n) => {
         n.hidden = false;
         n.value = (z.loaded / z.total) * 100;
         n.title = Math.round(n.value) + "%";
-        n.nextElementSibling.textContent = n.title;
+        n.nextElementSibling.textContent =
+          prefix +
+          n.title +
+          (n.value >= 100 ? t(" · Өңделуде…| · Обработка…") : "");
       });
     x.onload = () =>
       x.status === 200
@@ -1022,6 +1029,7 @@ function items() {
   );
 }
 function editor(p) {
+  resetMedia();
   editing = p;
   queue = [...(p.files || [])];
   modal(
@@ -1036,6 +1044,9 @@ function editor(p) {
       ) +
       F("kk", p.kk, "text", true) +
       F("ru", p.ru, "text", true) +
+      "</div>" +
+      picker() +
+      '<div class="fields">' +
       join(
         [
           "price",
@@ -1065,24 +1076,126 @@ function editor(p) {
           ),
         ),
       ) +
-      "</div><p>" +
-      t("Бірінші файл — мұқаба|Первый файл — обложка") +
-      '</p><div id="queue"></div>' +
-      upload(true) +
+      "</div>" +
       row(B("preview", t("Алдын ала көру|Предпросмотр")) + submit()) +
       '</form><div id="preview"></div>',
   );
   showqueue();
 }
-function showqueue() {
-  $("#queue").innerHTML = grid(
-    join(
-      queue.map((f, i) =>
-        box(media(f) + row(B("first", "↑", i) + B("remove", "×", i))),
-      ),
-    ),
+const pending = new Map();
+let savingMedia = false;
+function discard(url) {
+  if (pending.delete(url)) URL.revokeObjectURL(url);
+}
+function resetMedia() {
+  for (const url of pending.keys()) discard(url);
+}
+dlg.addEventListener("close", () => {
+  if (!dlg.open) resetMedia();
+});
+dlg.addEventListener("cancel", (event) => {
+  if (savingMedia) event.preventDefault();
+});
+function picker() {
+  const pick = (icon, title, accept, capture = false, primary = false) =>
+    `<label class="btn ${primary ? "gold" : ""}">${I(icon)}${t(title)}<input type="file" accept="${accept}" ${capture ? 'capture="environment"' : "multiple"}></label>`;
+  return `<fieldset class="picker"><legend>${t("Фото мен видео|Фото и видео")}</legend>
+ <div class="picks">${pick("photo", "Галереядан таңдау|Выбрать из галереи", "image/*,video/*", false, true)}
+ ${pick("camera", "Фото түсіру|Снять фото", "image/*", true)}
+ ${pick("film", "Видео түсіру|Снять видео", "video/*", true)}</div>
+ <label class="browse">${I("folder")}${t("Файлдардан таңдау|Выбрать из файлов")}<input type="file" name="file" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.mp4,.mov,.webm,.m4v"></label>
+ <small>${t("Әр фото немесе видео 80 МБ дейін. Біріншісі мұқаба болады.|До 80 МБ на фото или видео. Первый кадр станет обложкой.")}</small>
+ <div id="queue"></div><progress hidden max="100"></progress><output aria-live="polite"></output></fieldset>`;
+}
+document.addEventListener("change", (event) => {
+  const input = event.target;
+  if (!input.matches(".picker input[type=file]") || savingMedia) return;
+  let invalid = "";
+  for (const file of input.files) {
+    if (!file.size || file.size > 80000000) {
+      invalid = "413";
+      continue;
+    }
+    if (
+      !/\.(jpe?g|webp|png|heic|heif|mp4|mov|webm|m4v)$/i.test(file.name) &&
+      !/^(image\/(jpeg|webp|png|heic|heif)|video\/(mp4|webm|quicktime))$/i.test(
+        file.type,
+      )
+    ) {
+      invalid = "415";
+      continue;
+    }
+    const url = URL.createObjectURL(file);
+    pending.set(url, file);
+    queue.push(url);
+  }
+  input.value = "";
+  showqueue();
+  if (invalid) error(Error(invalid));
+});
+function isMovie(url) {
+  const file = pending.get(url);
+  return (
+    url.endsWith(".mp4") ||
+    !!(
+      file &&
+      (file.type.startsWith("video/") ||
+        /\.(mov|mp4|webm|m4v)$/i.test(file.name))
+    )
   );
 }
+function showqueue() {
+  $("#preview").innerHTML = "";
+  $("#queue").innerHTML = join(
+    queue.map(
+      (f, i) => `<div class="tile">${media(f, "", false)}
+ <div>${i === 0 ? `<b>✓ ${t("Мұқаба|Обложка")}</b>` : B("first", t("Мұқаба ету|На обложку"), i)}
+ ${B("remove", t("Алып тастау|Убрать"), i)}</div></div>`,
+    ),
+  );
+  $("#queue")
+    .querySelectorAll("img,video")
+    .forEach((el) => {
+      el.addEventListener(
+        "error",
+        () => {
+          if (el.src.startsWith("blob:")) {
+            const notice = document.createElement("small");
+            notice.textContent = t(
+              "Сақтағаннан кейін көрсетіледі|Просмотр после сохранения",
+            );
+            el.replaceWith(notice);
+          }
+        },
+        { once: true },
+      );
+    });
+}
+function freezeMedia(on) {
+  savingMedia = on;
+  dlg
+    .querySelectorAll("button,input,textarea,select")
+    .forEach((n) => (n.disabled = on));
+}
+async function saveMedia(f) {
+  if (!queue.length) {
+    toast("Фото не видео қосыңыз|Добавьте фото или видео");
+    throw Error("no-media");
+  }
+  freezeMedia(true);
+  const output = f.querySelector("output");
+  for (let i = 0; i < queue.length; i++) {
+    const url = queue[i];
+    if (!pending.has(url)) continue;
+    const prefix = `${i + 1} / ${queue.length} · `;
+    output.textContent = prefix + t("Жүктелуде|Загрузка");
+    queue[i] = await sendfile(pending.get(url), true, f, prefix);
+    discard(url);
+  }
+  output.textContent = t("Сақталуда…|Сохранение…");
+  return [...queue];
+}
+
 function requests() {
   return (
     F("search", "", "search") +
@@ -1312,17 +1425,13 @@ async function click(a, v, n) {
       showqueue();
       break;
     case "remove":
-      queue.splice(+v, 1);
+      discard(queue.splice(+v, 1)[0]);
       showqueue();
       break;
     case "preview": {
-      let files = [
-        ...queue,
-        ...[...$("#product").elements.file.files].map((f) =>
-          URL.createObjectURL(f),
-        ),
-      ];
-      if (!files.length) throw Error();
+      let files = [...queue];
+      if (!files.length)
+        return toast("Фото не видео қосыңыз|Добавьте фото или видео");
       $("#preview").innerHTML = card({ ...form($("#product")), files }, true);
       $("#preview").scrollIntoView();
       break;
@@ -1405,17 +1514,13 @@ document.onsubmit = async (ev) => {
   try {
     if (op === "order") d = { ...selected, ...d };
     if (op === "product") {
-      for (let file of f.elements.file.files)
-        queue.push(await sendfile(file, true));
-      f.elements.file.value = "";
-      showqueue();
       delete d.file;
-      d.files = queue;
+      d.files = await saveMedia(f);
       d.id = editing.id || "";
     } else if (op === "config") {
-      if (d.file?.size) d.logo = await sendfile(d.file, true);
+      if (d.file?.size) d.logo = await sendfile(d.file, true, f);
       delete d.file;
-    } else if (d.file) d.file = await sendfile(d.file);
+    } else if (d.file) d.file = await sendfile(d.file, false, f);
     if (["message", "document", "stage", "review", "money"].includes(op))
       Object.assign(d, { id: current.id, staff: admin });
     if (op === "moderate")
@@ -1441,8 +1546,14 @@ document.onsubmit = async (ev) => {
     } else dlg.close();
     toast();
   } catch (x) {
-    error(x);
+    if (op === "product") {
+      showqueue();
+      f.querySelector("output").textContent = "";
+      f.querySelector("progress").hidden = true;
+    }
+    if (x.message !== "no-media") error(x);
   } finally {
+    if (op === "product") freezeMedia(false);
     btn.disabled = false;
   }
 };
