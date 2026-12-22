@@ -158,9 +158,10 @@ const I = (k) =>
     `<button type="button" class="${cl}" data-a="${a}" data-v="${e(v)}">${s}</button>`,
   A = (url, s, cl = "", track = "") =>
     `<a class="${cl}" ${track ? 'data-track="' + track + '"' : ""} href="${e(url)}">${s}</a>`,
+  consultation = () => t("Сәлеметсіз бе! NUR METAL сайтындағы жұмыстарыңызды көрдім. Тапсырыс бермес бұрын сізбен ақылдасқым келеді. Бағасын есептеу үшін қандай өлшемдер немесе фотосуреттер жіберейін?|Здравствуйте! Мне понравились ваши работы на сайте NUR METAL. Можно с вами посоветоваться насчёт заказа? Подскажите, пожалуйста, какие размеры или фотографии прислать для расчёта стоимости?"),
   wa = (msg = "", cl = "btn", num = C.wa) =>
     A(
-      "https://wa.me/" + num + "?text=" + encodeURIComponent(msg),
+      "https://wa.me/" + num + "?text=" + encodeURIComponent(msg || consultation()),
       I("wa") + " WhatsApp",
       cl,
       "wa",
@@ -285,7 +286,7 @@ const free =
 const incl =
   "Металл, өндіріс, жеткізу және орнату бағаға кіреді.|Металл, изготовление, доставка и монтаж включены.";
 function hero() {
-  return `<div class="hero"><div id="scene"></div><div class="copy"><div class="eyebrow">${e(city().join("   /   "))}</div><h1>${t("Металл қақпалар<br><em>мен бастырмалар</em>|Металлические<br><em>ворота и навесы</em>")}</h1><p>${t("Шымкент пен Алматыда тапсырыспен жасаймыз. Жеткізу мен орнату бағаға кіреді.|На заказ в Шымкенте и Алматы. Доставка и монтаж входят в цену.")}</p><div class="price">${price()}</div>${row(A("#calc", I("calc") + t("Бағаны есептеу|Рассчитать цену"), "btn gold") + wa(t("Сәлеметсіз бе!|Здравствуйте!")))}</div><div class="rail">${B("slide", "‹", -1)}<b id="counter"></b><div class="track"><i></i></div>${B("slide", "›", 1)}<small id="caption"></small></div></div><div class="benefits">${benefits(why().slice(0, 4))}</div>`;
+  return `<div class="hero"><div id="scene"></div><div class="copy"><div class="eyebrow">${e(city().join("   /   "))}</div><h1>${t("Металл қақпалар<br><em>мен бастырмалар</em>|Металлические<br><em>ворота и навесы</em>")}</h1><p>${t("Шымкент пен Алматыда тапсырыспен жасаймыз. Жеткізу мен орнату бағаға кіреді.|На заказ в Шымкенте и Алматы. Доставка и монтаж входят в цену.")}</p><div class="price">${price()}</div>${row(A("#calc", I("calc") + t("Бағаны есептеу|Рассчитать цену"), "btn gold") + wa())}</div><div class="rail">${B("slide", "‹", -1)}<b id="counter"></b><div class="track"><i></i></div>${B("slide", "›", 1)}<small id="caption"></small></div></div><div class="benefits">${benefits(why().slice(0, 4))}</div>`;
 }
 function scene(n = 0) {
   let a = [
@@ -511,22 +512,9 @@ function product(id) {
         B("choose", t(calc) + " →", id, "gold") +
           wa(
             [
-              id,
-              p[L],
-              p.size || "4 × 2 м",
-              list(p.colors || C.colors)[0],
-              p.size
-                ? tariff(p)
-                : sumtext({
-                    prices: (p.rate
-                      ? [p.rate]
-                      : p.cat === "g"
-                        ? [C.low, C.high]
-                        : []
-                    ).map((n) =>
-                      Math.round((8 * n * (100 - (+p.discount || 0))) / 100),
-                    ),
-                  }),
+              t("Сәлеметсіз бе! NUR METAL сайтында мына үлгі ұнады.|Здравствуйте! Мне понравилась эта модель на сайте NUR METAL."),
+              p[L] + " (" + id + ")",
+              t("Өз өлшеміммен жасатсам, орнатумен бірге қанша тұрады? Қанша күнде дайын болады?|Сколько будет стоить изготовление по моим размерам с установкой? Какие сроки?"),
               link(id),
             ].join("\n"),
           ) +
@@ -600,6 +588,7 @@ const sumtext = (d) =>
     d.prices.map(fmt).join(" – ") || t("Келісім бойынша|По запросу"),
   summary = (d) =>
     [
+      t("Сәлеметсіз бе! NUR METAL сайтында есептеп көрдім. Осы өлшемдер бойынша орнату құны мен дайын болу мерзімін нақтылап бере аласыз ба?|Здравствуйте! На сайте NUR METAL получился такой расчёт. Уточните, пожалуйста, итоговую цену с установкой и срок изготовления."),
       d.model,
       d[L],
       d.width + " × " + d.height + " м",
@@ -783,10 +772,10 @@ document.onsubmit = (ev) => {
   if (ev.target.classList.contains("enquiry")) {
     let d = form(ev.target);
     let msg = [
-      t("Сәлеметсіз бе!|Здравствуйте!"),
-      d.name,
-      t(names[d.cat]),
-      d.note,
+      t("Сәлеметсіз бе! NUR METAL сайтынан хабарласып тұрмын. Тапсырыс бойынша кеңес алғым келеді.|Здравствуйте! Пишу с сайта NUR METAL. Хочу посоветоваться с вами насчёт заказа."),
+      d.name.trim() ? t("Менің атым |Меня зовут ") + d.name.trim() + "." : "",
+      t("Тапсырыс түрі — |Вид работ — ") + t(names[d.cat]),
+      d.note.trim() || t("Бағасын есептеу үшін қандай өлшемдер жіберейін?|Какие размеры прислать для расчёта стоимости?"),
     ]
       .filter(Boolean)
       .join("\n");
