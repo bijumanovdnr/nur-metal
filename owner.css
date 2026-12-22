@@ -1,0 +1,20 @@
+.ownerBar,.ownerActions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ownerBar{padding:14px var(--pad);background:#171a1f;border-bottom:1px solid #614c2c}
+.ownerActions{padding-top:14px;margin-top:10px;border-top:1px solid #484039}
+.ownerActions button,.ownerBar button,.ownerDialog button,.ownerDialog input,.ownerDialog select,.ownerDialog label{font-size:16px;min-height:46px}
+.ownerActions button{flex:1;padding:8px}
+.ownerBar button{padding:10px 16px}
+.ownerActions .red,.ownerDialog form[data-kind=delete-product] .gold{color:#ffbbb4;background:#401e1e;border:1px solid #8a4646}
+.ownerDialog{max-width:min(94vw,510px);padding:28px 22px}
+.ownerDialog h2{font-size:24px;padding-right:44px;margin-bottom:18px}
+.ownerDialog form,.ownerDialog details[open]{display:grid;gap:14px}
+.ownerDialog label{display:grid;gap:6px;min-width:0}
+.ownerDialog input,.ownerDialog textarea,.ownerDialog select{min-width:0;width:100%;max-width:100%}
+.ownerDialog form{grid-template-columns:minmax(0,1fr)}
+.ownerDialog .remember{display:flex;gap:10px;align-items:center;line-height:1.4;cursor:pointer}
+.ownerDialog .remember input{width:22px;height:22px;min-height:22px;accent-color:#eac37a;flex-shrink:0}
+.ownerDialog [role=status]{margin:0;color:#fac987}
+.ownerDialog [role=status]:empty{display:none}
+.ownerDialog button:disabled{opacity:.65}
+footer [data-owner]{font-size:14px;padding:8px 12px}
+@media(max-width:650px){.ownerBar{display:grid;grid-template-columns:1fr 1fr}.ownerBar button:first-child{grid-column:1/-1}footer:has([data-owner]){height:auto;min-height:92px;flex-wrap:wrap;justify-content:center;padding:16px 8px 96px;gap:10px}}

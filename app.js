@@ -320,7 +320,7 @@ const tariff = (p) =>
       ? price()
       : t("Келісім бойынша|По запросу");
 function card(p, preview = false) {
-  return `<article class="card">${media(p.files[0], p[L], false)}<div>${preview ? "" : B("fav", I("heart"), p.id, "heart " + (D.fav.includes(p.id) ? "liked" : ""))}<small>${e(p.id)}　${stars(p.id)} ${+p.discount ? "−" + e(p.discount) + "%" : ""}</small><h3>${e(p[L])}</h3>${row("<b>" + tariff(p) + "</b>" + (preview ? "" : B("product", I("arrow"), p.id)))}</div></article>`;
+  return `<article class="card">${media(p.files[0], p[L], false)}<div>${preview ? "" : B("fav", I("heart"), p.id, "heart " + (D.fav.includes(p.id) ? "liked" : ""))}<small>${e(p.id)}　${stars(p.id)} ${+p.discount ? "−" + e(p.discount) + "%" : ""}</small><h3>${e(p[L])}</h3>${row("<b>" + tariff(p) + "</b>" + (preview ? "" : B("product", I("arrow"), p.id)))}${preview ? "" : ownerControls(p)}</div></article>`;
 }
 function catalog() {
   let f = filters,
@@ -370,6 +370,7 @@ function home() {
     promo = content(["promo", "news"]);
   app.innerHTML =
     nav() +
+    ownerBar() +
     hero() +
     (promo.includes("article")
       ? block("news", "Акциялар мен жаңалықтар|Акции и новости", promo)
@@ -463,7 +464,7 @@ function home() {
         enquiry() +
         "</p>",
     ) +
-    `<footer>${brand()} © ${D.today.slice(0, 4)}　<a href="/admin/" rel="nofollow">${t("Шеберге кіру|Вход для мастера")}</a></footer><div class="floating">${wa("", "circle")}</div><div class="bottom">${A("#", I("home") + t("Басты|Главная")) + A("#catalog", I("grid") + "Каталог") + A("#calc", I("calc") + t("Есептеу|Расчёт")) + B("profile", I("heart") + t("Сақталған|Сохранено")) + A("#contact", I("phone") + t("Байланыс|Контакты"))}</div>`;
+    `<footer>${brand()} © ${D.today.slice(0, 4)}　${master ? ownerButton("exit","Шығу|Выйти") : ownerButton("login","🔒 Шеберге кіру|🔒 Вход для мастера")}</footer><div class="floating">${wa("", "circle")}</div><div class="bottom">${A("#", I("home") + t("Басты|Главная")) + A("#catalog", I("grid") + "Каталог") + A("#calc", I("calc") + t("Есептеу|Расчёт")) + B("profile", I("heart") + t("Сақталған|Сохранено")) + A("#contact", I("phone") + t("Байланыс|Контакты"))}</div>`;
   scene();
   filters = {};
   catalog();
@@ -802,7 +803,7 @@ function startCatalog() {
   load();
   home();
   const hash = location.hash.slice(1);
-  if (P.some((p) => p.id === hash)) product(hash);
+  if (!dlg.open && !ownerDialog.open && P.some((p) => p.id === hash)) product(hash);
   else if (hash) document
     .getElementById({ services: "why", about: "why", top: "app" }[hash] || hash)
     ?.scrollIntoView();
@@ -823,6 +824,7 @@ async function syncCatalog() {
       if (!response.ok) continue;
       const snapshot = await response.json();
       if (!snapshot.published || !Array.isArray(snapshot.products)) continue;
+      if(master)return;
       applyPublication(snapshot);
       startCatalog();
       return;
@@ -830,9 +832,238 @@ async function syncCatalog() {
       // Retry against the GitHub API if the raw file is not available.
     } finally { clearTimeout(timer); }
   }
+  if(master)return;
   $("#cards").innerHTML = '<button type="button" id="reload-catalog">' + t("Каталогты қайта жүктеу|Загрузить каталог ещё раз") + "</button>";
   $("#reload-catalog").onclick = () => location.reload();
 }
+// The browser retains an unexportable signing key, never the password.
+const ownerAPI = "https://nur-metal-v6-preview.onrender.com/owner/";
+let master = null, device = null, renewing, expiryTimer;
+const deviceChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("nur-owner") : null;
+const hex = bytes => Array.from(new Uint8Array(bytes), x=>x.toString(16).padStart(2,"0")).join("");
+function deviceStore(mode,value) {
+  return new Promise((resolve,reject)=>{
+    const req = indexedDB.open("NurMetalDevice",1);
+    req.onupgradeneeded=()=>req.result.createObjectStore("keys");
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>{
+      const db=req.result;
+      const tx=db.transaction("keys",mode==="get"?"readonly":"readwrite");
+      const table=tx.objectStore("keys");
+      const q=mode==="get"?table.get("owner"):mode==="put"?table.put(value,"owner"):table.delete("owner");
+      tx.oncomplete=()=>{db.close();resolve(q.result)};
+      tx.onabort=()=>{db.close();reject(tx.error)};
+    };
+  });
+}
+async function ownerFetch(path,body={},access=""){
+  const file=body instanceof FormData;
+  const headers={"X-NM":"6"};
+  if (!file) headers["Content-Type"]="application/json";
+  if (access) headers.Authorization="Bearer "+access;
+  const res=await fetch(ownerAPI+path,{method:"POST",headers,credentials:"omit",cache:"no-store",
+    referrerPolicy:"no-referrer",body:file?body:JSON.stringify(body)});
+  if(!res.ok) throw Error(String(res.status));
+  return res.json();
+}
+async function resumeDevice(){
+  if(!device) throw Error("401");
+  if(renewing) return renewing;
+  const saved=device;
+  renewing=(async()=>{
+    const {nonce}=await ownerFetch("challenge");
+    const raw=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},saved.key,new TextEncoder().encode("NUR-METAL:"+nonce));
+    const session=await ownerFetch("resume",{nonce,signature:hex(raw),certificate:saved.certificate});
+    if(device!==saved) throw Error("401");
+    return session;
+  })();
+  try{return await renewing}finally{renewing=null}
+}
+async function ownerRequest(op,body){
+  if(!master)throw Error("401");
+  try {
+    if(master.until*1000-Date.now()<10000) master=await resumeDevice();
+    try{return await ownerFetch(op,body,master.access)}
+    catch(err){
+      if(err.message!=="401")throw err;
+      master=await resumeDevice();
+      return await ownerFetch(op,body,master.access);
+    }
+  } catch(err) {
+    if(err.message==="401")await leaveOwner();
+    throw err;
+  }
+}
+function expiryWatch(){
+  clearTimeout(expiryTimer);
+  if(!master)return;
+  const remaining=master.expires*1000-Date.now();
+  if(remaining<=0){leaveOwner();return}
+  expiryTimer=setTimeout(expiryWatch,Math.min(remaining,86400000));
+}
+function updateOwner(state){
+  master={...master,...state};
+  const published=f=>f.replace(/^\/file\//,"/published/");
+  applyPublication({published:true,config:{...state.config,logo:published(state.config.logo||"")},
+    products:state.products.map(p=>({...p,files:p.files.map(published)}))});
+  load();home();expiryWatch();
+}
+async function leaveOwner(broadcast=true){
+  const token=master?.access;
+  master=null;device=null;clearTimeout(expiryTimer);
+  if(broadcast){
+    localStorage.removeItem("nm-remember");
+    await deviceStore("delete").catch(()=>{});
+    deviceChannel?.postMessage("logout");
+  }
+  if(token)ownerFetch("logout",{},token).catch(()=>{});
+  if(ownerDialog.open)ownerDialog.close();
+  if(dlg.open)dlg.close();
+  home();
+  toast("Жүйеден шықтыңыз|Вы вышли");
+}
+if(deviceChannel)deviceChannel.onmessage=ev=>{if(ev.data==="logout"&&(master||device))leaveOwner(false)};
+async function autoOwner(){
+  try{
+    if(!localStorage.getItem("nm-remember"))return;
+    device=await deviceStore("get");
+    if(!device)return;
+    if(device.expires*1000<=Date.now()){await leaveOwner();return}
+    ownerNotice("Кіру…|Вход…");
+    const session=await resumeDevice();
+    if(!master && device){updateOwner(session);if(ownerDialog.open)ownerDialog.close()}
+  }catch(err){
+    if(err.message==="401")await leaveOwner();
+    else ownerNotice("Қайта кіру|Войти снова");
+  }
+}
+function ownerNotice(label){
+  const button=document.querySelector("[data-owner=login]");
+  if(button)button.textContent="🔒 "+t(label);
+}
+const ownerDialog=document.createElement("dialog");
+ownerDialog.className="ownerDialog";
+document.body.append(ownerDialog);
+const ownerButton=(action,label,value="",style="")=>'<button type="button" data-owner="'+action+'" data-id="'+e(value)+'" class="'+style+'">'+t(label)+'</button>';
+function ownerBar(){
+  return master?'<div class="ownerBar">'+ownerButton("add","+ Өнім қосу|+ Добавить товар","","gold")+
+    ownerButton("settings","Баптау|Настройки")+ownerButton("exit","Шығу|Выйти")+"</div>":"";
+}
+function ownerControls(p){
+  return master?'<div class="ownerActions">'+ownerButton("edit","Өзгерту|Изменить",p.id)+ownerButton("delete","Жою|Удалить",p.id,"red")+"</div>":"";
+}
+function ownerForm(kind,title,html,button,id=""){
+  ownerDialog.innerHTML=ownerButton("close","×","","close")+'<h2>'+t(title)+'</h2><form data-kind="'+kind+'" data-id="'+e(id)+'">'+html+
+    '<p role="status"></p><button type="submit" class="gold">'+t(button)+'</button></form>';
+  if(!ownerDialog.open)ownerDialog.showModal();
+  ownerDialog.scrollTop=0;
+}
+function ownerLogin(){
+  ownerForm("login","Шеберге кіру|Вход для мастера",
+    '<label>'+t("Құпиясөз|Пароль")+'<input type="password" name="password" required autocomplete="current-password"></label>'+
+    '<label class="remember"><input type="checkbox" name="remember" checked> '+t("Осы құрылғыда 1 жыл есте сақтау|Запомнить на этом устройстве на год")+'</label>',
+    "Кіру|Войти");
+}
+function ownerEdit(p={}){
+  ownerForm("product",p.id?"Өнімді өзгерту|Изменить товар":"Өнім қосу|Добавить товар",
+    S("cat",names,p.cat||"g","Санат|Категория")+
+    F("kk",p.kk,"text",true,"Қазақша атауы|Название на казахском")+
+    F("ru",p.ru,"text",true,"Орысша атауы|Название на русском")+
+    '<label>'+t(p.id?"Фотоны ауыстыру (міндетті емес)|Заменить фото (необязательно)":"Фото немесе видео|Фото или видео")+
+    '<input name="photos" type="file" multiple accept="image/*,video/*" '+(p.id?"":"required")+'></label>'+
+    F("rate",p.rate,"number",false,"1 м² бағасы, ₸|Цена за 1 м², ₸")+
+    F("price",p.price,"number",false,"Толық бағасы, ₸|Полная цена, ₸")+
+    '<details><summary>'+t("Қосымша|Дополнительно")+'</summary>'+
+    F("days",p.days,"text",false,"Күн саны|Срок в днях")+F("details",p.details,"area",false,"Сипаттама|Описание")+'</details>'+
+    '<small>'+t("Фото мен мәліметтер сайтта және GitHub тарихында ашық болады.|Фото и данные будут видны на сайте и в истории GitHub.")+'</small>',
+    "Сақтау және жариялау|Сохранить и опубликовать",p.id);
+}
+function ownerSettings(){
+  ownerForm("config","Баптау|Настройки",[
+    ["phone","Телефон"],["wa","WhatsApp"],["low","Ең төмен баға, ₸/м²|Минимум, ₸/м²"],["high","Ең жоғары баға, ₸/м²|Максимум, ₸/м²"],
+    ["days","Дайындау мерзімі, күн|Срок изготовления, дней"],["hours","Жұмыс уақыты|Время работы"],["address","Мекенжай|Адрес"]
+  ].map(([k,l])=>F(k,C[k],["low","high"].includes(k)?"number":"text",!["hours","address"].includes(k),l)).join(""),
+  "Сақтау және жариялау|Сохранить и опубликовать");
+}
+document.addEventListener("click",ev=>{
+  const b=ev.target.closest("[data-owner]");
+  if(!b)return;
+  ev.preventDefault();
+  const action=b.dataset.owner;
+  if(action==="close"){ownerDialog.close();return}
+  if(!master){ownerLogin();return}
+  const item=master.products.find(p=>p.id===b.dataset.id);
+  if(action==="exit"){leaveOwner();return}
+  if(action==="add")ownerEdit();
+  if(action==="settings")ownerSettings();
+  if(action==="edit" && item)ownerEdit(item);
+  if(action==="delete" && item)ownerForm("delete-product","Өнімді жою керек пе?|Удалить товар?",
+    "<p>"+e(item[L])+" · "+e(item.id)+"</p><p>"+t("Өнім сайттан жойылады. Бұл әрекетті кері қайтару мүмкін емес.|Товар исчезнет с сайта. Отменить действие нельзя.")+"</p>"+
+    ownerButton("close","Бас тарту|Отмена"),"Иә, жою|Да, удалить",item.id);
+});
+ownerDialog.addEventListener("cancel",ev=>{if(ownerDialog.querySelector("button[type=submit]:disabled"))ev.preventDefault()});
+ownerDialog.addEventListener("close",()=>{if(!ownerDialog.open)ownerDialog.replaceChildren()});
+ownerDialog.addEventListener("submit",async ev=>{
+  ev.stopPropagation();ev.preventDefault();
+  const form=ev.target, kind=form.dataset.kind,id=form.dataset.id, fields=new FormData(form), d=Object.fromEntries(fields);
+  const status=form.querySelector("[role=status]");
+  const buttons=ownerDialog.querySelectorAll("button");
+  buttons.forEach(b=>b.disabled=true);
+  status.textContent=t("Күте тұрыңыз…|Подождите…");
+  let notice="Сайт жаңартылды|Сайт обновлён";
+  try{
+    if(kind==="login"){
+      let pair,pub;
+      if(d.remember && window.crypto?.subtle && window.indexedDB){
+        pair=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]);
+        pub=hex(await crypto.subtle.exportKey("raw",pair.publicKey));
+      }
+      const session=await ownerFetch("login",{password:d.password,pub});
+      device=null;
+      try{
+        localStorage.removeItem("nm-remember");
+        await deviceStore("delete");
+        if(pair && session.certificate){
+          const record={key:pair.privateKey,certificate:session.certificate,expires:session.expires};
+          await deviceStore("put",record);
+          localStorage.setItem("nm-remember","1");
+          device=record;
+        }
+      }catch{}
+      updateOwner(session);
+      window.scrollTo(0,0);
+      notice=device?"Кірдіңіз. Құрылғы 1 жылға сақталды|Вход выполнен. Устройство запомнено на год":"Осы жолы ғана кірдіңіз|Вход только для текущего сеанса";
+    }else{
+      const item=master.products.find(p=>p.id===id);
+      if(kind==="product"){
+        let paths=item?.files||[];
+        const photos=fields.getAll("photos").filter(f=>f.size);
+        if(photos.length){
+          paths=[];
+          for(const photo of photos){
+            const body=new FormData();body.append("file",photo);
+            paths.push((await ownerRequest("media/upload",body)).file);
+          }
+        }
+        delete d.photos;
+        Object.assign(d,{files:paths,id,state:"live"});
+      }
+      if(kind==="delete-product")Object.assign(d,{id,confirm:id,kk:item.kk,ru:item.ru});
+      status.textContent=t("Жариялануда…|Публикация…");
+      const snapshot=await ownerRequest(kind,d);
+      updateOwner(snapshot);
+      if(kind!=="config")document.querySelector("#catalog").scrollIntoView();
+      notice=kind==="delete-product"?"Өнім жойылды|Товар удалён":"Жарияланды. Өзгерістер бірнеше минутта көрінеді.|Опубликовано. Изменения появятся через несколько минут.";
+    }
+    ownerDialog.close();toast(notice);
+  }catch(err){
+    const hint=({401:"Құпиясөзді тексеріңіз немесе қайта кіріңіз|Проверьте пароль или войдите заново",409:"Каталог өзгерді. Бетті жаңартыңыз|Каталог изменился. Обновите страницу",413:"Файл тым үлкен. 16 МБ дейін файл таңдаңыз|Выберите файл до 16 МБ",415:"Файл түрі жарамсыз|Формат файла не поддерживается",429:"Бір минуттан соң қайталаңыз|Повторите через минуту",424:"GitHub рұқсатын тексеріңіз|Проверьте доступ к GitHub",400:"Енгізілген деректерді тексеріңіз|Проверьте данные"})[err.message]||"Қосылу мүмкін болмады. Қайталап көріңіз|Не удалось подключиться. Повторите попытку";
+    if(ownerDialog.open)status.textContent=t(hint);else toast(hint);
+  }finally{buttons.forEach(b=>b.disabled=false)}
+});
+
 startCatalog();
 $("#cards").textContent = t("Каталог жүктелуде…|Загружаем каталог…");
 syncCatalog();
+
+autoOwner();
