@@ -796,12 +796,18 @@ document.onsubmit = (ev) => {
 };
 const panelOrigin = "https://raw.githubusercontent.com/bijumanovdnr/nur-metal/catalog";
 function applyPublication(snapshot) {
-  if (!snapshot?.published || !snapshot.products?.length) return;
+  if (!snapshot?.published || !Array.isArray(snapshot.products)) return;
   const src = path => path.startsWith("/published/") ? panelOrigin + path : path;
   const config = {...snapshot.config};
   if (config.logo) config.logo = src(config.logo);
   const products = snapshot.products.map(p => ({...p, files:p.files.map(src)}));
   Object.assign(data, {config, products});
+  const schema = document.querySelector('script[type="application/ld+json"]');
+  if (schema) {
+    const [business] = JSON.parse(schema.textContent);
+    const itemListElement = products.map((p,i)=>({"@type":"ListItem",position:i+1,name:p[L],url:link(p.id),image:new URL(p.files[0],location.origin).href}));
+    schema.textContent = JSON.stringify([business,{"@context":"https://schema.org","@type":"ItemList",itemListElement}]).replaceAll("<","\\u003c");
+  }
 }
 function startCatalog() {
   load();
@@ -813,31 +819,31 @@ function startCatalog() {
     ?.scrollIntoView();
 }
 async function syncCatalog() {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8500);
-  let touched = false;
-  const mark = () => { touched = true; };
-  const events = ["pointerdown","keydown","input"];
-  events.forEach(k => document.addEventListener(k, mark, true));
-  try {
-    const response = await fetch(panelOrigin + "/catalog.json", {
-      credentials:"omit", cache:"no-store", signal:controller.signal
-    });
-    if (!response.ok) return;
-    const snapshot = await response.json();
-    if (!snapshot.published || snapshot.published === "initial") return;
-    if (touched || dlg.open) {
-      toast("Каталог жаңарды. Бетті жаңартыңыз|Каталог обновлён. Обновите страницу");
+  const urls = [
+    panelOrigin + "/catalog.json",
+    "https://api.github.com/repos/bijumanovdnr/nur-metal/contents/catalog.json?ref=catalog"
+  ];
+  for (const url of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8500);
+    try {
+      const response = await fetch(url, {
+        credentials: "omit", cache: "no-store", signal: controller.signal,
+        headers: url === urls[1] ? {Accept:"application/vnd.github.raw+json"} : {}
+      });
+      if (!response.ok) continue;
+      const snapshot = await response.json();
+      if (!snapshot.published || !Array.isArray(snapshot.products)) continue;
+      applyPublication(snapshot);
+      startCatalog();
       return;
-    }
-    applyPublication(snapshot);
-    startCatalog();
-  } catch {
-    // Keep the built-in catalogue available if the panel is offline.
-  } finally {
-    clearTimeout(timer);
-    events.forEach(k => document.removeEventListener(k, mark, true));
+    } catch {
+      // Retry against the GitHub API if the raw file is not available.
+    } finally { clearTimeout(timer); }
   }
+  $("#cards").innerHTML = '<button type="button" id="reload-catalog">' + t("Каталогты қайта жүктеу|Загрузить каталог ещё раз") + "</button>";
+  $("#reload-catalog").onclick = () => location.reload();
 }
 startCatalog();
+$("#cards").textContent = t("Каталог жүктелуде…|Загружаем каталог…");
 syncCatalog();
