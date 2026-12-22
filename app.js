@@ -223,7 +223,7 @@ function load() {
       D[k] = JSON.parse(localStorage.getItem("nm6-" + k) || "[]");
   } catch {}
   C = D.config;
-  P = D.products;
+  P = D.products.filter(p=>groupOf(p)==="products");
 }
 function storeLocal(k, data) {
   try {
@@ -243,7 +243,7 @@ const lang = () => A(ru ? "/" : "/ru/", ru ? "ҚАЗ" : "RU", "plain"),
       "brand",
     ),
   nav = () =>
-    `<header>${brand()}<nav>${A("#catalog", "Каталог")}${A("#calc", "Калькулятор")}${A("#gallery", t("Жұмыстар|Работы"))}${A("#faq", t("Сұрақтар|Вопросы"))}${A("#contact", t("Байланыс|Контакты"))}</nav>${lang()}${A("tel:+" + C.phone, I("phone") + e(phone()), "call", "tel")}${B("profile", I("heart") + "<span>" + t("Сақталған|Сохранённое") + "</span>", "", "account")}</header>`;
+    `<header>${brand()}<nav>${A("#catalog", "Каталог")}${A("#calc", "Калькулятор")}${A("#gallery", t("Жұмыстар|Работы"))}${A("#faq", t("Сұрақтар|Вопросы"))}${A("#contact", t("Байланыс|Контакты"))}</nav>${lang()}${A("tel:+" + C.phone, I("phone") + e(phone()), "call", "tel")}${master ? ownerButton("desk",I("user")+t("Профиль|Профиль"),"","account") : B("profile", I("heart") + "<span>" + t("Сақталған|Сохранённое") + "</span>", "", "account")}</header>`;
 const why = () => [
   [
     "award",
@@ -314,13 +314,13 @@ function stars(id) {
     : "";
 }
 const tariff = (p) =>
-  p.rate
+  p.price ? fmt(p.price * (1 - (+p.discount || 0) / 100)) : p.rate
     ? fmt(p.rate * (1 - (+p.discount || 0) / 100)) + "/м²"
     : p.cat === "g"
       ? price()
       : t("Келісім бойынша|По запросу");
 function card(p, preview = false) {
-  return `<article class="card">${media(p.files[0], p[L], false)}<div>${preview ? "" : B("fav", I("heart"), p.id, "heart " + (D.fav.includes(p.id) ? "liked" : ""))}<small>${e(p.id)}　${stars(p.id)} ${+p.discount ? "−" + e(p.discount) + "%" : ""}</small><h3>${e(p[L])}</h3>${row("<b>" + tariff(p) + "</b>" + (preview ? "" : B("product", I("arrow"), p.id)))}${preview ? "" : ownerControls(p)}</div></article>`;
+  return `<article class="card">${media(p.files[0], p[L], false)}<div>${preview ? "" : B("fav", I("heart"), p.id, "heart " + (D.fav.includes(p.id) ? "liked" : ""))}<small>${e(p.id)}　${stars(p.id)} ${+p.discount ? "−" + e(p.discount) + "%" : ""}</small><h3>${e(p[L])}</h3>${row("<b>" + tariff(p) + "</b>" + (preview ? "" : B("product", I("arrow"), p.id)))}</div></article>`;
 }
 function catalog() {
   let f = filters,
@@ -367,11 +367,12 @@ function content(cats) {
 function home() {
   let categories = Object.fromEntries(Object.entries(names).slice(0, 6)),
     all = "Барлығы|Все",
-    promo = content(["promo", "news"]);
+    promo = content(["promo", "news"]), intro=content(["appeal"]);
   app.innerHTML =
     nav() +
     ownerBar() +
     hero() +
+    (intro.includes("article")?block("intro","Шеберден сәлем|Обращение мастера",intro):"") +
     (promo.includes("article")
       ? block("news", "Акциялар мен жаңалықтар|Акции и новости", promo)
       : "") +
@@ -396,7 +397,7 @@ function home() {
     block(
       "videos",
       "Өндіріс барысы|Производство",
-      content(["video", "appeal"]) +
+      content(["video"]) +
         `<div class="workshop">${A(C.tiktok, "TikTok ↗", "btn gold")}</div>`,
     ) +
     block(
@@ -464,7 +465,7 @@ function home() {
         enquiry() +
         "</p>",
     ) +
-    `<footer>${brand()} © ${D.today.slice(0, 4)}　${master ? ownerButton("exit","Шығу|Выйти") : ownerButton("login","🔒 Шеберге кіру|🔒 Вход для мастера")}</footer><div class="floating">${wa("", "circle")}</div><div class="bottom">${A("#", I("home") + t("Басты|Главная")) + A("#catalog", I("grid") + "Каталог") + A("#calc", I("calc") + t("Есептеу|Расчёт")) + B("profile", I("heart") + t("Сақталған|Сохранено")) + A("#contact", I("phone") + t("Байланыс|Контакты"))}</div>`;
+    `<footer>${brand()} © ${D.today.slice(0, 4)}　${master ? ownerButton("desk","Профиль") : ownerButton("login","🔒 Шеберге кіру|🔒 Вход для мастера")}</footer><div class="floating">${wa("", "circle")}</div><div class="bottom">${A("#", I("home") + t("Басты|Главная")) + A("#catalog", I("grid") + "Каталог") + A("#calc", I("calc") + t("Есептеу|Расчёт")) + (master ? ownerButton("desk",I("user")+"Профиль") : B("profile", I("heart") + t("Сақталған|Сохранено"))) + A("#contact", I("phone") + t("Байланыс|Контакты"))}</div>`;
   scene();
   filters = {};
   catalog();
@@ -795,7 +796,7 @@ function applyPublication(snapshot) {
   const schema = document.querySelector('script[type="application/ld+json"]');
   if (schema) {
     const [business] = JSON.parse(schema.textContent);
-    const itemListElement = products.map((p,i)=>({"@type":"ListItem",position:i+1,name:p[L],url:link(p.id),image:new URL(p.files[0],location.origin).href}));
+    const itemListElement = products.filter(p=>groupOf(p)==="products").map((p,i)=>({"@type":"ListItem",position:i+1,name:p[L],url:link(p.id),image:new URL(p.files[0],location.origin).href}));
     schema.textContent = JSON.stringify([business,{"@context":"https://schema.org","@type":"ItemList",itemListElement}]).replaceAll("<","\\u003c");
   }
 }
@@ -945,14 +946,66 @@ const ownerDialog=document.createElement("dialog");
 ownerDialog.className="ownerDialog";
 document.body.append(ownerDialog);
 const ownerButton=(action,label,value="",style="")=>'<button type="button" data-owner="'+action+'" data-id="'+e(value)+'" class="'+style+'">'+t(label)+'</button>';
+const sections={
+  products:{icon:"grid",cats:["g","n","m","c","d","w"],title:"Өнімдер|Товары",add:"Өнім қосу|Добавить товар",
+    hint:"Өнім қосыңыз, бағасын өзгертіңіз немесе каталогтан алып тастаңыз.|Добавляйте товары, меняйте цены или удаляйте товары из каталога."},
+  gallery:{icon:"photo",cats:["work","before"],title:"Галерея",add:"Фото қосу|Добавить фото",
+    hint:"Орнатқан жұмыстарыңыздың суреттерін «Біздің жұмыстар» бөліміне қосыңыз.|Покажите фото готовых работ в разделе «Наши работы»."},
+  videos:{icon:"film",cats:["video","appeal","promo","news"],title:"Видео және жарнама|Видео и реклама",add:"Видео қосу|Добавить видео",
+    hint:"Жұмыс барысын көрсетіңіз немесе өзіңізді таныстыратын видео салыңыз.|Покажите процесс работы или запишите видео о себе и своих услугах."}
+};
+const groupOf=p=>Object.keys(sections).find(k=>sections[k].cats.includes(p.cat));
+const itemsFor=k=>master.products.filter(p=>groupOf(p)===k);
+const guide=s=>'<p class="nmHint">'+t(s)+'</p>';
+const nmIcon=k=>'<span class="nmIcon">'+I(k)+'</span>';
 function ownerBar(){
-  return master?'<div class="ownerBar">'+ownerButton("add","+ Өнім қосу|+ Добавить товар","","gold")+
-    ownerButton("settings","Баптау|Настройки")+ownerButton("exit","Шығу|Выйти")+"</div>":"";
+  if(!master)return "";
+  return '<div id="desk"><div class="nmTop">'+nmIcon("user")+'<div><strong>'+t("Менің профилім|Мой профиль")+'</strong><small>'+e(phone())+'</small></div>'+
+    ownerButton("settings",I("phone")+t("Байланыс және баға|Контакты и цены"))+ownerButton("exit","Шығу|Выйти")+'</div>'+
+    '<div class="nmTiles">'+Object.entries(sections).map(([key,s])=>
+      '<button data-owner="list" data-id="'+key+'">'+nmIcon(s.icon)+'<span><strong>'+t(s.title)+'</strong><small>'+t(s.hint)+'</small></span>'+I("arrow")+'</button>').join("")+
+    '</div></div>';
+}
+const nmSource=f=>f.startsWith("/file/")?panelOrigin+f.replace("/file/","/published/"):f;
+function ownerList(key,notice=""){
+  releasePreviews();
+  const s=sections[key],items=itemsFor(key);
+  ownerDialog.innerHTML=ownerButton("close","×","","close")+'<h2>'+I(s.icon)+t(s.title)+'</h2>'+
+    (notice?'<p role="status">'+t(notice)+'</p>':"")+guide(s.hint)+
+    ownerButton("add","+ "+t(s.add),key,"gold nmAdd")+
+    (key==="videos"?ownerButton("advert",I("film")+t("Жарнама қосу|Добавить рекламу"),"","nmAdd")+
+    guide("Видео «Өндіріс барысы» бөлімінде, жарнама басты бетте көрінеді.|Видео появится в разделе «Производство», реклама — на главной над каталогом."):"")+
+    (items.length?items.map(p=>'<div class="nmEntry"><div>'+media(nmSource(p.files[0]),p[L],false)+'<span><b>'+e(p[L])+'</b><small>'+t(names[p.cat])+(p.price?" · "+fmt(p.price):p.rate?" · "+fmt(p.rate)+"/м²":"")+'</small></span></div>'+ownerControls(p)+'</div>').join(""):empty());
+  if(!ownerDialog.open)ownerDialog.showModal();
+  ownerDialog.scrollTop=0;
 }
 function ownerControls(p){
-  return master?'<div class="ownerActions">'+ownerButton("edit","Өзгерту|Изменить",p.id)+ownerButton("delete","Жою|Удалить",p.id,"red")+"</div>":"";
+  return '<div class="ownerActions">'+ownerButton("edit","Өзгерту|Изменить",p.id)+ownerButton("delete","Жою|Удалить",p.id,"red")+"</div>";
 }
+let tempFiles=[];
+function releasePreviews(){tempFiles.forEach(url=>URL.revokeObjectURL(url));tempFiles=[]}
+ownerDialog.addEventListener("change",ev=>{
+  if(ev.target.name!=="photos")return;
+  releasePreviews();
+  const input=ev.target, box=ownerDialog.querySelector(".nmPreview");
+  box.replaceChildren();
+  input.setCustomValidity("");
+  for(const f of input.files){
+    if(f.size>80000000){
+      const msg=t("80 МБ-тан кіші файл таңдаңыз.|Выберите файл до 80 МБ.");
+      input.setCustomValidity(msg);box.textContent=msg;return;
+    }
+    const vid=f.type.startsWith("video/")||/\.(mp4|mov|webm|m4v)$/i.test(f.name);
+    const el=document.createElement(vid?"video":"img");
+    el.src=URL.createObjectURL(f);tempFiles.push(el.src);
+    if(vid){el.controls=true;el.playsInline=true}
+    el.onerror=()=>el.replaceWith(document.createTextNode(f.name));
+    box.append(el);
+  }
+});
+ownerDialog.addEventListener("close",releasePreviews);
 function ownerForm(kind,title,html,button,id=""){
+  releasePreviews();
   ownerDialog.innerHTML=ownerButton("close","×","","close")+'<h2>'+t(title)+'</h2><form data-kind="'+kind+'" data-id="'+e(id)+'">'+html+
     '<p role="status"></p><button type="submit" class="gold">'+t(button)+'</button></form>';
   if(!ownerDialog.open)ownerDialog.showModal();
@@ -964,22 +1017,35 @@ function ownerLogin(){
     '<label class="remember"><input type="checkbox" name="remember" checked> '+t("Осы құрылғыда 1 жыл есте сақтау|Запомнить на этом устройстве на год")+'</label>',
     "Кіру|Войти");
 }
-function ownerEdit(p={}){
-  ownerForm("product",p.id?"Өнімді өзгерту|Изменить товар":"Өнім қосу|Добавить товар",
-    S("cat",names,p.cat||"g","Санат|Категория")+
-    F("kk",p.kk,"text",true,"Қазақша атауы|Название на казахском")+
-    F("ru",p.ru,"text",true,"Орысша атауы|Название на русском")+
-    '<label>'+t(p.id?"Фотоны ауыстыру (міндетті емес)|Заменить фото (необязательно)":"Фото немесе видео|Фото или видео")+
-    '<input name="photos" type="file" multiple accept="image/*,video/*" '+(p.id?"":"required")+'></label>'+
-    F("rate",p.rate,"number",false,"1 м² бағасы, ₸|Цена за 1 м², ₸")+
-    F("price",p.price,"number",false,"Толық бағасы, ₸|Полная цена, ₸")+
+function ownerEdit(p={},key="products",advert=false){
+  const s=sections[key],prod=key==="products",vid=key==="videos",ad=advert||p.cat==="appeal";
+  const cat=p.cat||(ad?"appeal":s.cats[0]);
+  const labels={work:"Дайын жұмыс|Готовая работа",before:"Дейін және кейін|До и после",video:"Жұмыс барысы|Процесс работы",appeal:"Шеберден сәлем|Обращение мастера"};
+  const title=p.id?"Өзгерту|Изменить":ad?"Жарнама қосу|Добавить рекламу":s.add;
+  const hint=prod?"Сурет қосып, өнімнің атауын жазыңыз. Бағасын кейін де қоса аласыз.|Выберите фото и напишите название. Цену можно указать позже.":
+    ad?"Өзіңізді таныстырып, қандай тапсырыс алатыныңызды айтыңыз. Видео каталогтың үстінде көрінеді.|Расскажите о себе и о том, какие заказы принимаете. Видео появится над каталогом.":
+    vid?"Шеберханадағы жұмысыңызды түсіріңіз. Видео «Өндіріс барысы» бөлімінде көрінеді.|Снимите работу в мастерской. Видео появится в разделе «Производство».":s.hint;
+  const choose=vid?"Видео таңдау|Выбрать видео":prod?"Фото немесе видео таңдау|Выбрать фото или видео":"Фото таңдау|Выбрать фото";
+  ownerForm("product",title,ownerButton("list","← "+t(s.title),key,"nmBack")+guide(hint)+
+    (prod?S("cat",Object.fromEntries(s.cats.map(k=>[k,names[k]])),cat,"Өнім түрі|Вид изделия"):
+    '<input type="hidden" name="cat" value="'+e(cat)+'">')+
+    (p.id?guide("Файл таңдасаңыз, бұрынғы файлдар ауысады.|Если выбрать новые файлы, они заменят прежние."):"")+
+    '<label class="nmPicker">'+I(vid?"film":"photo")+t(choose)+'<input name="photos" type="file" accept="'+(vid?"video/*":prod?"image/*,video/*":"image/*")+'" '+(vid?"":"multiple ")+(p.id?"":"required")+'></label>'+
+    '<div class="nmPreview">'+(p.files||[]).map(f=>media(nmSource(f),"",false)).join("")+'</div>'+
+    (vid||prod?guide("Қысқа видео таңдаңыз. Файл 80 МБ-қа дейін, өңделген соң 16 МБ-қа дейін болуы керек.|Выберите короткое видео. Файл до 80 МБ, после обработки до 16 МБ."):"")+
+    F(L,p[L],"text",prod,prod?"Өнім атауы|Название товара":"Атауы (міндетті емес)|Название (необязательно)")+
+    (prod?F("price",p.price,"number",false,"Толық бағасы, ₸|Цена за изделие, ₸")+F("rate",p.rate,"number",false,"1 м² бағасы, ₸|Цена за 1 м², ₸"):"")+
+    F("details",p.details,"area",false,"Қысқаша сипаттама|Краткое описание")+
     '<details><summary>'+t("Қосымша|Дополнительно")+'</summary>'+
-    F("days",p.days,"text",false,"Күн саны|Срок в днях")+F("details",p.details,"area",false,"Сипаттама|Описание")+'</details>'+
-    '<small>'+t("Фото мен мәліметтер сайтта және GitHub тарихында ашық болады.|Фото и данные будут видны на сайте и в истории GitHub.")+'</small>',
+    F(ru?"kk":"ru",p[ru?"kk":"ru"],"text",false,"Орысша атауы|Название на казахском")+
+    (prod?F("days",p.days,"text",false,"Дайындау мерзімі, күн|Срок в днях"):"")+'</details>'+
+    '<small>'+t("Тек жариялауға болатын материалды қосыңыз. Файлдар GitHub тарихында қалады.|Добавляйте только публичные материалы. Файлы останутся в истории GitHub.")+'</small>',
     "Сақтау және жариялау|Сохранить и опубликовать",p.id);
+  ownerDialog.querySelectorAll("input[type=number]").forEach(n=>{n.min="1";n.step="1"});
+  ownerDialog.querySelector("form").dataset.fallback=labels[cat]||names[cat];
 }
 function ownerSettings(){
-  ownerForm("config","Баптау|Настройки",[
+  ownerForm("config","Байланыс және баға|Контакты и цены",guide("Сайттағы телефон мен жұмыс уақытын өзгертіңіз. Нөмірді 7-ден бастап, бос орынсыз жазыңыз.|Обновите контакты и часы работы. Номер укажите с 7 без пробелов.")+[
     ["phone","Телефон"],["wa","WhatsApp"],["low","Ең төмен баға, ₸/м²|Минимум, ₸/м²"],["high","Ең жоғары баға, ₸/м²|Максимум, ₸/м²"],
     ["days","Дайындау мерзімі, күн|Срок изготовления, дней"],["hours","Жұмыс уақыты|Время работы"],["address","Мекенжай|Адрес"]
   ].map(([k,l])=>F(k,C[k],["low","high"].includes(k)?"number":"text",!["hours","address"].includes(k),l)).join(""),
@@ -994,12 +1060,19 @@ document.addEventListener("click",ev=>{
   if(!master){ownerLogin();return}
   const item=master.products.find(p=>p.id===b.dataset.id);
   if(action==="exit"){leaveOwner();return}
-  if(action==="add")ownerEdit();
+  if(action==="desk")document.getElementById("desk").scrollIntoView({behavior:"instant"});
+  if(action==="list")ownerList(b.dataset.id);
+  if(action==="add")ownerEdit({},b.dataset.id);
+  if(action==="advert")ownerEdit({},"videos",true);
   if(action==="settings")ownerSettings();
-  if(action==="edit" && item)ownerEdit(item);
-  if(action==="delete" && item)ownerForm("delete-product","Өнімді жою керек пе?|Удалить товар?",
-    "<p>"+e(item[L])+" · "+e(item.id)+"</p><p>"+t("Өнім сайттан жойылады. Бұл әрекетті кері қайтару мүмкін емес.|Товар исчезнет с сайта. Отменить действие нельзя.")+"</p>"+
-    ownerButton("close","Бас тарту|Отмена"),"Иә, жою|Да, удалить",item.id);
+  if(action==="edit" && item)ownerEdit(item,groupOf(item));
+  if(action==="delete" && item && groupOf(item)==="products" && itemsFor("products").length===1){
+    ownerList("products","Соңғы өнімді жою үшін алдымен жаңа өнім қосыңыз.|Чтобы удалить последний товар, сначала добавьте новый.");
+    return;
+  }
+  if(action==="delete" && item)ownerForm("delete-product","Сайттан жою керек пе?|Удалить с сайта?",
+    "<p>"+e(item[L])+" · "+e(item.id)+"</p><p>"+t("Жазба сайттан жойылады. Оны қайтара алмайсыз.|Запись исчезнет с сайта. Отменить действие нельзя.")+"</p>"+
+    ownerButton("list","Бас тарту|Отмена",groupOf(item)),"Иә, жою|Да, удалить",item.id);
 });
 ownerDialog.addEventListener("cancel",ev=>{if(ownerDialog.querySelector("button[type=submit]:disabled"))ev.preventDefault()});
 ownerDialog.addEventListener("close",()=>{if(!ownerDialog.open)ownerDialog.replaceChildren()});
@@ -1031,16 +1104,24 @@ ownerDialog.addEventListener("submit",async ev=>{
         }
       }catch{}
       updateOwner(session);
-      window.scrollTo(0,0);
+      window.scrollTo({top:0,behavior:"instant"});
       notice=device?"Кірдіңіз. Құрылғы 1 жылға сақталды|Вход выполнен. Устройство запомнено на год":"Осы жолы ғана кірдіңіз|Вход только для текущего сеанса";
     }else{
       const item=master.products.find(p=>p.id===id);
+      if(kind==="config"){
+        for(const k of ["phone","wa"])d[k]=d[k].replace(/[+() -]/g,"");
+      }
       if(kind==="product"){
+        const [kk,ruTitle]=form.dataset.fallback.split("|");
+        const name=d[L].trim();
+        d.kk=d.kk.trim()||name||kk;
+        d.ru=d.ru.trim()||name||ruTitle||kk;
         let paths=item?.files||[];
         const photos=fields.getAll("photos").filter(f=>f.size);
         if(photos.length){
           paths=[];
           for(const photo of photos){
+            status.textContent=t("Жүктелуде… Терезені жаппаңыз.|Загружаем… Не закрывайте окно.")+" "+(paths.length+1)+"/"+photos.length;
             const body=new FormData();body.append("file",photo);
             paths.push((await ownerRequest("media/upload",body)).file);
           }
@@ -1052,12 +1133,17 @@ ownerDialog.addEventListener("submit",async ev=>{
       status.textContent=t("Жариялануда…|Публикация…");
       const snapshot=await ownerRequest(kind,d);
       updateOwner(snapshot);
-      if(kind!=="config")document.querySelector("#catalog").scrollIntoView();
-      notice=kind==="delete-product"?"Өнім жойылды|Товар удалён":"Жарияланды. Өзгерістер бірнеше минутта көрінеді.|Опубликовано. Изменения появятся через несколько минут.";
+      notice=kind==="delete-product"?"Сайттан жойылды|Удалено с сайта":"Жарияланды. Сайт бірнеше минутта жаңарады.|Опубликовано. Сайт обновится через несколько минут.";
+      if(kind!=="config"){
+        ownerList(groupOf(kind==="product"?d:item),notice);
+        return;
+      }
     }
-    ownerDialog.close();toast(notice);
+    ownerDialog.close();
+    if(kind==="login"&&device)document.querySelector("#desk small").textContent=t("Кіру 1 жылға сақталды|Вход сохранён на год");
+    else toast(notice);
   }catch(err){
-    const hint=({401:"Құпиясөзді тексеріңіз немесе қайта кіріңіз|Проверьте пароль или войдите заново",409:"Каталог өзгерді. Бетті жаңартыңыз|Каталог изменился. Обновите страницу",413:"Файл тым үлкен. 16 МБ дейін файл таңдаңыз|Выберите файл до 16 МБ",415:"Файл түрі жарамсыз|Формат файла не поддерживается",429:"Бір минуттан соң қайталаңыз|Повторите через минуту",424:"GitHub рұқсатын тексеріңіз|Проверьте доступ к GitHub",400:"Енгізілген деректерді тексеріңіз|Проверьте данные"})[err.message]||"Қосылу мүмкін болмады. Қайталап көріңіз|Не удалось подключиться. Повторите попытку";
+    const hint=({401:"Құпиясөзді тексеріңіз немесе қайта кіріңіз|Проверьте пароль или войдите заново",409:"Каталог өзгерді. Бетті жаңартыңыз|Каталог изменился. Обновите страницу",413:"Файл тым үлкен. Видеоны қысқартыңыз немесе кішірек файл таңдаңыз.|Сократите видео или выберите файл поменьше.",415:"Файл түрі жарамсыз|Формат файла не поддерживается",429:"Бір минуттан соң қайталаңыз|Повторите через минуту",424:"GitHub рұқсатын тексеріңіз|Проверьте доступ к GitHub",400:"Енгізілген деректерді тексеріңіз|Проверьте данные"})[err.message]||"Қосылу мүмкін болмады. Қайталап көріңіз|Не удалось подключиться. Повторите попытку";
     if(ownerDialog.open)status.textContent=t(hint);else toast(hint);
   }finally{buttons.forEach(b=>b.disabled=false)}
 });
@@ -1067,3 +1153,4 @@ $("#cards").textContent = t("Каталог жүктелуде…|Загружа
 syncCatalog();
 
 autoOwner();
+

@@ -18,3 +18,47 @@
 .ownerDialog button:disabled{opacity:.65}
 footer [data-owner]{font-size:14px;padding:8px 12px}
 @media(max-width:650px){.ownerBar{display:grid;grid-template-columns:1fr 1fr}.ownerBar button:first-child{grid-column:1/-1}footer:has([data-owner]){height:auto;min-height:92px;flex-wrap:wrap;justify-content:center;padding:16px 8px 96px;gap:10px}}
+#desk{padding:22px var(--pad) 28px;background:linear-gradient(115deg,#1d2024,#121416);border-bottom:1px solid #665034}
+.nmTop,.nmTiles button,.nmEntry>div:first-child,.ownerDialog h2,.nmPicker,.nmAdd{display:flex;align-items:center;gap:12px}
+.nmTop>div{margin-right:auto}
+#desk strong{display:block;font-size:20px;line-height:1.25;color:#fff}
+#desk small,.nmEntry small{display:block;color:#c9cbcf;font-size:15px;line-height:1.45;margin-top:5px;font-weight:400}
+.nmIcon{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:13px;background:#efbf7220;color:#f5c37e}
+.nmIcon svg,.ownerDialog h2 svg{width:25px;height:25px;color:#f5c37e}
+.nmTiles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:18px}
+.nmTiles button{border-radius:16px;text-align:left;padding:20px 16px;background:#23262a;border-color:#ffffff24;align-items:flex-start}
+.nmTiles button:hover,.nmTiles button:focus-visible{border-color:#eab765;background:#292723}
+.nmTiles button>svg{flex:none;align-self:center;margin-left:auto;color:#eab765}
+.nmEntry{border:1px solid #ffffff24;border-radius:14px;margin-top:16px;padding:14px;background:#1c1e22}
+.nmEntry img,.nmEntry video{width:80px;height:72px;object-fit:cover;flex:none}
+.nmEntry span{overflow-wrap:anywhere;min-width:0}
+.nmEntry video{width:116px;object-fit:contain}
+.nmAdd{width:100%;justify-content:center;margin-top:12px}
+.ownerDialog .nmHint{color:#d6d9de;font-size:16px;line-height:1.45;margin:6px 0 12px}
+.ownerDialog .nmBack{justify-self:start;padding:0 10px;color:#efc583}
+.ownerDialog label.nmPicker{display:flex;position:relative;border:1px dashed #ebc07c;background:#edb25914;border-radius:12px;color:#f2c481;justify-content:center;padding:18px 8px;cursor:pointer;font-weight:600}
+.nmPicker input{position:absolute;inset:0;opacity:0;height:100%;cursor:pointer}
+.nmPicker:focus-within{outline:2px solid #fff}
+.nmPreview{display:flex;gap:8px;overflow:auto}
+.nmPreview:empty{display:none}
+.nmPreview>*{object-fit:contain;max-height:220px;max-width:100%;flex:none}
+.ownerDialog .close{top:0}
+.ownerDialog form button[type=submit]{min-height:54px}
+.ownerDialog [role=status]:not(:empty){padding:12px;background:#322a20;border-radius:10px}
+#intro .grid{display:flex;flex-wrap:wrap;gap:18px}
+#intro article{width:min(100%,500px)}
+#intro video{background:#090a0b;max-height:56vh}
+@media(max-width:1000px){.nmTiles{grid-template-columns:1fr;gap:10px}.nmTiles button{padding:16px;align-items:center}}
+@media(max-width:600px){
+.nmTop{display:grid;grid-template-columns:44px 1fr auto;gap:10px}
+.nmTop button[data-owner=settings]{grid-row:2;grid-column:1/-1}
+.nmTop button{font-size:15px;padding:10px}
+#desk strong{font-size:18px}
+.nmTiles button{gap:10px;padding:15px 12px}
+.nmTiles{margin-top:10px}
+.ownerDialog{padding:18px 15px}
+.ownerDialog h2{padding-right:0;font-size:21px;gap:8px;min-height:44px;margin:0 0 12px}
+.ownerDialog .close{margin-left:5px}
+header .account[data-owner]{font-size:0;gap:0}
+header .account[data-owner] svg{width:22px;height:22px}
+}
