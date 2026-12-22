@@ -336,6 +336,28 @@ def execute(s, r, op, d):
     auth = get(s, "auth")
     oid = str(d.get("id", ""))
     c = get(s, "settings")
+    if op == "delete-product":
+        check(admin, 403)
+        check(re.fullmatch(r"NM-[A-F0-9]{3,12}", oid) and d.get("confirm") == oid)
+        limit((ip, op), 12)
+        product = get(s, "p:" + oid)
+        check(product is not None, 404)
+        check(d.get("kk") == product["kk"] and d.get("ru") == product["ru"], 409)
+        # Delete only this item from the published version. Never publish other drafts.
+        if get(s, "catalog-head"):
+            revision = get(s, "catalog-head")
+            check(head() == revision, 409)
+            info = gh("/contents/catalog.json?ref=" + revision)
+            snapshot = json.loads(base64.b64decode(info["content"]))
+            kept = [x for x in snapshot["products"] if x["id"] != oid]
+            if len(kept) != len(snapshot["products"]):
+                snapshot.update(products=kept, published=now())
+                publish_catalog(s, snapshot, removing=True)
+        else:
+            check(not preview, 409)
+        s.execute(delete(Row).where(Row.key == "p:" + oid))
+        audit(s, op, oid)
+        return {"deleted": oid}
     if op == "publish":
         check(admin, 403)
         limit((ip, op), 6)
@@ -436,6 +458,7 @@ def execute(s, r, op, d):
         else:
             if oid:
                 check(re.fullmatch("NM-[A-F0-9]{3,12}", oid))
+                check(get(s, "p:" + oid) is not None, 404)
             if not oid:
                 oid = "NM-" + secrets.token_hex(3).upper()
             p = get(s, "p:" + oid, dict(views=0))
@@ -879,7 +902,7 @@ def home(r: Request):
         <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <meta name="robots" content="noindex"><title>NUR METAL · Admin</title>
         <link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/n.svg">
-        <script defer src="/assets/app.js?v=single1"></script>
+        <script defer src="/assets/app.js?v=delete1"></script>
         <body><main id="app"></main><dialog></dialog><aside role="status"></aside><div id="paper"></div></body></html>""")
     with Session(engine) as s:
         if r.url.path == "/admin/" and not identity(s, r)[2]:
@@ -931,7 +954,7 @@ def home(r: Request):
         ).items():
             html = html.replace("@" + k + "@", escape(v))
         return HTMLResponse(
-            html.replace("/assets/app.js", "/assets/app.js?v=single1").replace(
+            html.replace("/assets/app.js", "/assets/app.js?v=delete1").replace(
                 "@schema@",
                 json.dumps(schema, ensure_ascii=False).replace("<", r"\u003c"),
             )
@@ -1036,7 +1059,7 @@ def restore_public(s):
     put(s, "catalog-head", revision)
 
 
-def publish_catalog(s, snapshot):
+def publish_catalog(s, snapshot, *, removing=False):
     check(os.getenv("NM_CATALOG_TOKEN", "").strip(), 424)
     revision = get(s, "catalog-head")
     check(revision and head() == revision, 409)
@@ -1047,7 +1070,7 @@ def publish_catalog(s, snapshot):
     files = {snapshot["config"]["logo"]}
     for p in snapshot["products"]:
         files.update(p["files"])
-    for path in sorted(files):
+    for path in ([] if removing else sorted(files)):
         if not path.startswith("/published/"):
             continue
         name = Path(path).name
@@ -1060,6 +1083,6 @@ def publish_catalog(s, snapshot):
         put(s, "remote:" + name, True)
     updated = gh("/git/trees", dict(base_tree=tree, tree=changes))
     commit = gh("/git/commits", dict(tree=updated["sha"], parents=[revision],
-                                   message="Publish NUR METAL catalogue"))
+                                   message="Remove NUR METAL item" if removing else "Publish NUR METAL catalogue"))
     gh("/git/refs/heads/" + BRANCH, dict(sha=commit["sha"], force=False), "PATCH")
     put(s, "catalog-head", commit["sha"])

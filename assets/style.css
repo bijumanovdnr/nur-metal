@@ -998,3 +998,12 @@ li img,
     font-size: 16px;
   }
 }
+
+button.danger, .card .row button.danger {
+  color: #ffaaa5;
+  background: #351c20;
+  border: 1px solid #984b50;
+  min-height: 44px;
+}
+button.danger:hover, button.danger:focus-visible { background: #59242a; color: #fff; }
+button.danger:disabled { opacity: .55; cursor: wait; }

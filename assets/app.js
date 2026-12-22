@@ -228,6 +228,7 @@ function error(x) {
   console.error(x);
   toast(
     {
+      404: "Өнім табылмады. Бетті жаңартыңыз|Товар не найден. Обновите страницу",
       424: "Render · NM_CATALOG_TOKEN тексеріңіз|Проверьте NM_CATALOG_TOKEN в Render",
       409: "Каталог өзгерді. Қайта кіріңіз|Каталог изменился. Войдите заново",
       502: "GitHub уақытша қолжетімсіз|GitHub временно недоступен",
@@ -1024,7 +1025,8 @@ function items() {
                 "</h3>" +
                 row(
                   B("manage", t("Өзгерту|Изменить"), p.id) +
-                    B("duplicate", "⧉", p.id),
+                    B("duplicate", "⧉", p.id) +
+                    B("delete-product", t("Жою|Удалить"), p.id, "danger"),
                 ),
             ),
           ),
@@ -1428,6 +1430,23 @@ async function click(a, v, n) {
     case "new":
       editor({ cat: v });
       break;
+    case "delete-product": {
+      const item = D.products.find(x => x.id === v);
+      if (!item || !admin) return;
+      const question = t("Өнімді біржола жою керек пе?|Удалить товар навсегда?");
+      const warning = t("Өнім панельден және сайттан жойылады. Бұл әрекетті кері қайтару мүмкін емес.|Товар исчезнет из панели и с сайта. Отменить это действие нельзя.");
+      if (!confirm(question + "\n\n" + item[L] + " · " + v + "\n\n" + warning)) return;
+      n.disabled = true;
+      try {
+        const result = await api("delete-product", {id:v, confirm:v, kk:item.kk, ru:item.ru});
+        if (result.deleted !== v) throw Error("409");
+        D.products = D.products.filter(x => x.id !== v);
+        P = P.filter(x => x.id !== v);
+        panel(1);
+        toast(t("Өнім жойылды. Сайт бірнеше минутта жаңарады.|Товар удалён. Сайт обновится через несколько минут."));
+      } finally { n.disabled = false; }
+      return;
+    }
     case "manage":
     case "duplicate": {
       let p = { ...D.products.find((x) => x.id === v) };
