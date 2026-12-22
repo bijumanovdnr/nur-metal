@@ -1001,3 +1001,15 @@ li img,
 .enquiry{margin-top:30px;max-width:660px;padding:20px;background:#1a1d21;border:1px solid var(--line);border-radius:15px}
 .enquiry small{margin-top:12px}
 header .plain{padding:10px;color:var(--gold)}
+
+#areas, #contact {scroll-margin-top:80px}
+.copy a.eyebrow:hover {color:white}
+.copy a.eyebrow:before {display:none}
+.zones {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:18px}
+.zone {isolation:isolate;position:relative;overflow:hidden;padding:clamp(18px,3vw,42px);background:linear-gradient(120deg,#24272a,#171a1d)}
+.zone small {color:var(--gold);letter-spacing:.14em;font-size:12px}
+.zone h3 {font-size:clamp(32px,3.5vw,54px);letter-spacing:-.04em;margin:10px 0 36px}
+.zone .ridge {position:absolute;right:-2%;top:2%;width:60%;height:auto;z-index:-1;stroke:var(--gold);stroke-width:1;fill:none;opacity:.4}
+.zone .ridge circle {fill:#efc17e33}
+#areas p {max-width:780px;margin:22px 0 0}
+@media(max-width:540px){.zone .btn{width:100%}.zone .ridge{top:12%;width:50%}}
