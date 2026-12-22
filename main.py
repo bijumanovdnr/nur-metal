@@ -902,7 +902,7 @@ def home(r: Request):
         <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <meta name="robots" content="noindex"><title>NUR METAL · Admin</title>
         <link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/n.svg">
-        <script defer src="/assets/app.js?v=delete1"></script>
+        <script defer src="/assets/app.js?v=simple2"></script>
         <body><main id="app"></main><dialog></dialog><aside role="status"></aside><div id="paper"></div></body></html>""")
     with Session(engine) as s:
         if r.url.path == "/admin/" and not identity(s, r)[2]:
@@ -954,7 +954,7 @@ def home(r: Request):
         ).items():
             html = html.replace("@" + k + "@", escape(v))
         return HTMLResponse(
-            html.replace("/assets/app.js", "/assets/app.js?v=delete1").replace(
+            html.replace("/assets/app.js", "/assets/app.js?v=simple2").replace(
                 "@schema@",
                 json.dumps(schema, ensure_ascii=False).replace("<", r"\u003c"),
             )

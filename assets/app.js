@@ -161,9 +161,10 @@ const I = (k) =>
     `<button type="button" class="${cl}" data-a="${a}" data-v="${e(v)}">${s}</button>`,
   A = (url, s, cl = "", track = "") =>
     `<a class="${cl}" ${track ? 'data-track="' + track + '"' : ""} href="${e(url)}">${s}</a>`,
+  consultation = () => t("Сәлеметсіз бе! NUR METAL сайтындағы жұмыстарыңызды көрдім. Тапсырыс бермес бұрын сізбен ақылдасқым келеді. Бағасын есептеу үшін қандай өлшемдер немесе фотосуреттер жіберейін?|Здравствуйте! Мне понравились ваши работы на сайте NUR METAL. Можно с вами посоветоваться насчёт заказа? Подскажите, пожалуйста, какие размеры или фотографии прислать для расчёта стоимости?"),
   wa = (msg = "", cl = "btn", num = C.wa) =>
     A(
-      "https://wa.me/" + num + "?text=" + encodeURIComponent(msg),
+      "https://wa.me/" + num + "?text=" + encodeURIComponent(msg || consultation()),
       I("wa") + " WhatsApp",
       cl,
       "wa",
@@ -326,7 +327,7 @@ const free =
 const incl =
   "Металл, өндіріс, жеткізу және орнату бағаға кіреді.|Металл, изготовление, доставка и монтаж включены.";
 function hero() {
-  return `<div class="hero"><div id="scene"></div><div class="copy"><div class="eyebrow">${e(city().join("   /   "))}</div><h1>${t("Металл қақпалар<br><em>мен бастырмалар</em>|Металлические<br><em>ворота и навесы</em>")}</h1><p>${t("Жеке өлшеммен жасаймыз. Жеткіземіз және орнатамыз.|Изготовим по вашим размерам, доставим и установим.")}</p><div class="price">${price()}</div>${row(A("#calc", I("calc") + t("Бағаны есептеу|Рассчитать цену"), "btn gold") + wa(t("Сәлеметсіз бе!|Здравствуйте!")))}</div><div class="rail">${B("slide", "‹", -1)}<b id="counter"></b><div class="track"><i></i></div>${B("slide", "›", 1)}<small id="caption"></small></div></div><div class="benefits">${benefits(why().slice(0, 4))}</div>`;
+  return `<div class="hero"><div id="scene"></div><div class="copy"><div class="eyebrow">${e(city().join("   /   "))}</div><h1>${t("Металл қақпалар<br><em>мен бастырмалар</em>|Металлические<br><em>ворота и навесы</em>")}</h1><p>${t("Жеке өлшеммен жасаймыз. Жеткіземіз және орнатамыз.|Изготовим по вашим размерам, доставим и установим.")}</p><div class="price">${price()}</div>${row(A("#calc", I("calc") + t("Бағаны есептеу|Рассчитать цену"), "btn gold") + wa())}</div><div class="rail">${B("slide", "‹", -1)}<b id="counter"></b><div class="track"><i></i></div>${B("slide", "›", 1)}<small id="caption"></small></div></div><div class="benefits">${benefits(why().slice(0, 4))}</div>`;
 }
 function scene(n = 0) {
   let a = [
@@ -573,22 +574,9 @@ function product(id) {
         B("choose", t(calc) + " →", id, "gold") +
           wa(
             [
-              id,
-              p[L],
-              p.size || "4 × 2 м",
-              list(p.colors || C.colors)[0],
-              p.size
-                ? tariff(p)
-                : sumtext({
-                    prices: (p.rate
-                      ? [p.rate]
-                      : p.cat === "g"
-                        ? [C.low, C.high]
-                        : []
-                    ).map((n) =>
-                      Math.round((8 * n * (100 - (+p.discount || 0))) / 100),
-                    ),
-                  }),
+              t("Сәлеметсіз бе! NUR METAL сайтында мына үлгі ұнады.|Здравствуйте! Мне понравилась эта модель на сайте NUR METAL."),
+              p[L] + " (" + id + ")",
+              t("Өз өлшеміммен жасатсам, орнатумен бірге қанша тұрады? Қанша күнде дайын болады?|Сколько будет стоить изготовление по моим размерам с установкой? Какие сроки?"),
               link(id),
             ].join("\n"),
           ) +
@@ -932,9 +920,30 @@ const quick = () =>
       A((ru ? "/ru/" : "/") + "#calc", "+ " + t("Тапсырыс|Заказ"), "btn") +
       B("tab", "+ " + t("Төлем|Платёж"), 3),
   );
+let pendingPublish = sessionStorage.getItem("nmPending") === "1";
+const publishButton = () => B("publish", t("Сайтқа жариялау|Опубликовать на сайте"), "", pendingPublish ? "gold" : "");
 function panel(n = tab) {
   tab = n;
-  app.innerHTML = `<header>${brand()}${lang()}${A("https://nur-metal.onrender.com/" + (ru ? "ru/" : ""), "Сайт ↗", "btn")}${B("logout", t("Шығу|Выход"))}</header><section class="panel">${row(B("publish",t("Сайтқа жариялау|Опубликовать на сайте"),"", "gold") + A("/admin/backup","Backup ZIP","btn"))}<p id="publication" role="status">${D.catalogReady ? t("Алдымен сақтап, содан кейін жариялаңыз. Тек жарияланған каталог тұрақты сақталады. Тапсырыстар WhatsApp арқылы келеді.|Сначала сохраните изменения, затем опубликуйте. Постоянно хранится только опубликованный каталог. Заказы поступают в WhatsApp.") : t("Жариялау үшін Render ортасына NM_CATALOG_TOKEN қосыңыз.|Для публикации добавьте NM_CATALOG_TOKEN в Render.")}</p>${row(join(menus.map((m, i) => B("tab", t(m), i, i === tab ? "gold" : ""))))}<h2>${t(menus[n])}</h2>${[dashboard, items, requests, finance, settings][n]()}</section>`;
+  const site = "https://nur-metal.onrender.com/" + (ru ? "ru/" : "");
+  const title = n === 5 ? t("Статистика|Статистика") : t(menus[n]);
+  const extra = '<details class="more"><summary>' + t("Тағы|Ещё") + '</summary><div class="moreList">' +
+    [2,3,4,5].map(i => B("tab",i===5 ? "Статистика" : t(menus[i]),i)).join("") +
+    B("new","+ Видео","video") + B("new","+ Акция","promo") +
+    A((ru ? "/ru/" : "/") + "#calc", "+ " + t("Тапсырыс|Заказ"), "btn") +
+    A("/admin/backup", t("Көшірме жүктеу|Скачать копию") + " ZIP", "btn") +
+    B("logout", t("Шығу|Выйти")) + '</div></details>';
+  const home = '<div class="masterActions">' +
+    B("new", "+ " + t("Өнім қосу|Добавить товар"), "g", pendingPublish ? "" : "gold") +
+    B("tab", t("Менің өнімдерім|Мои товары") + ' <small>' + D.products.length + '</small>', 1) +
+    publishButton() + '</div>' + extra;
+  app.innerHTML = '<header class="masterHead"><strong>NUR <span>METAL</span></strong>' +
+    lang() + '<a class="btn" target="_blank" rel="noopener" href="' + site + '">Сайт</a></header>' +
+    '<section class="panel master' + (n ? '' : ' masterHome') + '">' +
+    (n ? row(B("tab","← " + t("Басты бет|Главная"),0) + (n === 1 || n === 4 ? publishButton() : "")) : "") +
+    '<h2>' + (n ? title : t("Басқару|Управление")) + '</h2>' +
+    '<p id="publication" role="status">' + (!D.catalogReady ? t("Жариялау қолжетімсіз. Әкімшіге хабарласыңыз.|Публикация недоступна. Обратитесь к администратору.") :
+      pendingPublish ? t("Сақталды. Сайтта көрсету үшін «Сайтқа жариялау» түймесін басыңыз.|Сохранено. Теперь нажмите «Опубликовать на сайте».") : "") + '</p>' +
+    (n ? [null,items,requests,finance,settings,dashboard][n]() : home) + '</section>';
 }
 const metrics = (a) =>
     grid(
@@ -981,82 +990,38 @@ function dashboard() {
   );
 }
 function items() {
-  return (
-    quick() +
-    row(
-      join(
-        [
-          "",
-          "g",
-          "work",
-          "video",
-          "promo",
-          "news",
-          "before",
-          "appeal",
-          "d",
-          "c",
-          "w",
-          "m",
-          "n",
-        ].map((x) =>
-          B(
-            "filter",
-            t(names[x] || "Барлығы|Все"),
-            x,
-            x === view ? "gold" : "",
-          ),
-        ),
-      ),
-    ) +
-    grid(
-      join(
-        D.products
-          .filter((p) => !view || p.cat === view)
-          .map((p) =>
-            box(
-              media(p.files[0]) +
-                "<small>" +
-                e(p.id) +
-                " · " +
-                e(p.state) +
-                "</small><h3>" +
-                e(p[L]) +
-                "</h3>" +
-                row(
-                  B("manage", t("Өзгерту|Изменить"), p.id) +
-                    B("duplicate", "⧉", p.id) +
-                    B("delete-product", t("Жою|Удалить"), p.id, "danger"),
-                ),
-            ),
-          ),
-      ),
-    )
-  );
+  return '<div class="tools">' + B("new", "+ " + t("Өнім қосу|Добавить товар"), "g", "gold") +
+    S("catalogFilter", {"": "Барлығы|Все", ...names}, view, "Санат|Категория") + '</div>' +
+    grid(join(D.products.filter(p => !view || p.cat === view).map(p =>
+      box(media(p.files[0]) + "<small>" + e(p.id) + " · " +
+        t(({live:"Ашық|Открыт",hidden:"Жасырын|Скрыт",archive:"Архив"})[p.state] || "—") +
+        "</small><h3>" + e(p[L]) + "</h3>" +
+        row(B("manage",t("Өзгерту|Изменить"),p.id) + B("delete-product",t("Жою|Удалить"),p.id,"danger"))
+      )) ) || empty());
 }
+document.addEventListener("change", ev => {
+  if (ev.target.name === "catalogFilter") { view = ev.target.value; panel(1); }
+});
 function editor(p) {
   resetMedia();
   editing = p;
   queue = [...(p.files || [])];
   modal(
     "<h2>" +
-      t(menus[1]) +
+      t(p.id ? "Өнімді өзгерту|Изменить товар" : "Өнім қосу|Добавить товар") +
       '</h2><form id="product"><div class="fields">' +
       S("cat", names, p.cat) +
-      S(
-        "state",
-        { live: "Ашық|Опубликован", hidden: "Жасырын|Скрыт", archive: "Архив" },
-        p.state,
-      ) +
-      F("kk", p.kk, "text", true) +
-      F("ru", p.ru, "text", true) +
-      "</div>" +
-      picker() +
-      '<div class="fields">' +
+      F("kk", p.kk, "text", true, "Қазақша атауы|Название на казахском") +
+      F("ru", p.ru, "text", true, "Орысша атауы|Название на русском") +
+      "</div>" + picker() +
+      '<div class="fields simplePrices">' +
+      F("rate",p.rate,"number",false,"1 м² бағасы, ₸|Цена за 1 м², ₸") +
+      F("price",p.price,"number",false,"Толық бағасы, ₸|Цена целиком, ₸") +
+      '</div><details class="extraFields"' + (p.state && p.state !== "live" ? " open" : "") + '><summary>' +
+      t("Қосымша мәліметтер|Дополнительные параметры") + '</summary><div class="fields">' +
+      S("state",{live:"Ашық|Открыт",hidden:"Жасырын|Скрыт",archive:"Архив"},p.state) +
       join(
         [
-          "price",
-          "rate",
           "discount",
           "days",
           "material",
@@ -1083,7 +1048,7 @@ function editor(p) {
         ),
       ) +
       "</div>" +
-      row(B("preview", t("Алдын ала көру|Предпросмотр")) + submit()) +
+      row(B("preview", t("Алдын ала көру|Предпросмотр")) + (p.id ? B("duplicate",t("Көшірме жасау|Создать копию"),p.id) : "")) + "</details>" + submit() +
       '</form><div id="preview"></div>',
   );
   showqueue();
@@ -1107,10 +1072,11 @@ function picker() {
     `<label class="btn ${primary ? "gold" : ""}">${I(icon)}${t(title)}<input type="file" accept="${accept}" ${capture ? 'capture="environment"' : "multiple"}></label>`;
   return `<fieldset class="picker"><legend>${t("Фото мен видео|Фото и видео")}</legend>
  <div class="picks">${pick("photo", "Галереядан таңдау|Выбрать из галереи", "image/*,video/*", false, true)}
- ${pick("camera", "Фото түсіру|Снять фото", "image/*", true)}
+</div>
+ <details class="otherMedia"><summary>${t("Камера немесе файл|Камера или файл")}</summary><div class="picks"> ${pick("camera", "Фото түсіру|Снять фото", "image/*", true)}
  ${pick("film", "Видео түсіру|Снять видео", "video/*", true)}</div>
- <label class="browse">${I("folder")}${t("Файлдардан таңдау|Выбрать из файлов")}<input type="file" name="file" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.mp4,.mov,.webm,.m4v"></label>
- <small>${t("Әр фото немесе видео 80 МБ дейін. Біріншісі мұқаба болады.|До 80 МБ на фото или видео. Первый кадр станет обложкой.")}</small>
+ <label class="browse">${I("folder")}${t("Файлдардан таңдау|Выбрать из файлов")}<input type="file" name="file" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.mp4,.mov,.webm,.m4v"></label></details>
+ <small>${t("Бірінші сурет мұқаба болады. Жариялау үшін әр файл 16 МБ дейін.|Первое фото станет обложкой. Для публикации каждый файл до 16 МБ.")}</small>
  <div id="queue"></div><progress hidden max="100"></progress><output aria-live="polite"></output></fieldset>`;
 }
 document.addEventListener("change", (event) => {
@@ -1410,6 +1376,9 @@ async function click(a, v, n) {
       n.disabled = true;
       try {
         const result = await api("publish", {});
+        pendingPublish = false;
+        sessionStorage.removeItem("nmPending");
+        panel(0);
         document.querySelector("#publication").textContent = t("Жарияланды. Сайт бірнеше минутта жаңарады · |Опубликовано. Сайт обновится через несколько минут · ") + result.published;
         toast("Сайтқа жарияланды|Опубликовано на сайте");
       } finally { n.disabled = false; }
@@ -1421,7 +1390,9 @@ async function click(a, v, n) {
       break;
     case "tab":
       await load();
+      if (+v === 1) view = "";
       panel(+v);
+      window.scrollTo(0,0);
       break;
     case "filter":
       view = v;
@@ -1449,6 +1420,7 @@ async function click(a, v, n) {
     }
     case "manage":
     case "duplicate": {
+      if (a === "duplicate" && dlg.open) { dlg.close(); await new Promise(resolve => dlg.addEventListener("close",resolve,{once:true})); }
       let p = { ...D.products.find((x) => x.id === v) };
       if (a === "duplicate") delete p.id;
       editor(p);
@@ -1569,7 +1541,12 @@ document.onsubmit = async (ev) => {
       return;
     }
     await load();
-    if (admin) panel();
+    if (admin && (op === "product" || op === "config")) {
+      pendingPublish = true;
+      sessionStorage.setItem("nmPending","1");
+      panel(0);
+      window.scrollTo(0,0);
+    } else if (admin) panel();
     if (op === "order" || op === "recover") {
       receipt = op === "order" ? res : null;
       room(res.id || d.id);

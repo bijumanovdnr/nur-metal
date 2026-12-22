@@ -1007,3 +1007,38 @@ button.danger, .card .row button.danger {
 }
 button.danger:hover, button.danger:focus-visible { background: #59242a; color: #fff; }
 button.danger:disabled { opacity: .55; cursor: wait; }
+
+.masterHead {gap:10px;min-height:68px}
+.masterHead strong {margin-right:auto;font-weight:900;font-size:clamp(17px,4vw,25px);white-space:nowrap}
+.masterHead strong span {color:var(--gold)}
+.masterHead button,.masterHead .btn {font-size:16px;min-height:44px}
+section.master {opacity:1;transform:none;padding-top:28px;min-height:0}
+.masterHome {width:min(92%,560px);margin:0 auto;padding-inline:0}
+.master h2 {font-size:clamp(26px,5vw,36px);margin:20px 0}
+.master #publication {font-size:18px;color:#f4d298}
+.master #publication:empty {display:none}
+.masterActions,.moreList {display:grid;gap:12px}
+.masterActions button,.master .btn,.master button,#product .btn,#product button {min-height:48px;font-size:17px;padding:12px 15px}
+.masterActions button {min-height:66px;font-size:20px;justify-content:center}
+.masterActions small {color:inherit;font-size:16px;border-radius:20px;background:#ffffff1c;padding:3px 10px}
+.master .more,.extraFields {margin:20px 0;padding:0;background:transparent;border:1px solid var(--line);border-radius:14px}
+.master .more summary,.extraFields summary {padding:17px;font-size:18px;cursor:pointer}
+.moreList,.extraFields .fields,.extraFields .row {padding:0 14px 14px}
+.master .tools {display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:20px 0}
+.master .tools label {flex:1;min-width:190px}
+.master .tools select {width:100%}
+.master .grid .row {gap:8px}
+.master .grid .row button {flex:auto;font-size:16px;padding:10px}
+#product label,#product input,#product select {font-size:16px}
+#product > button.gold {width:100%;font-size:20px;min-height:58px}
+#product .simplePrices {grid-template-columns:repeat(2,minmax(0,1fr))}
+#product .picker {min-width:0}
+@media(max-width:600px) {
+  .master .grid {grid-template-columns:1fr}
+  #product .fields {grid-template-columns:1fr}
+  #product .fields label {grid-column:auto}
+  .master .row button {font-size:16px}
+  .masterHome .masterActions button {font-size:19px}
+}
+
+.otherMedia {padding:12px;margin:10px 0}.otherMedia summary{font-size:16px}
