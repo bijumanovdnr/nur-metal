@@ -12,3 +12,4 @@ httpx>=0.28,<1
 tzdata
 imageio-ffmpeg
 pillow-heif>=1.1,<2
+cryptography>=44,<52

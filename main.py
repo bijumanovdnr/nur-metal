@@ -131,9 +131,12 @@ def limit(key, n):
 
 def identity(s, r):
     token = r.cookies.get("nm", "")
+    if r.url.path.startswith("/owner/"):
+        header = r.headers.get("authorization","")
+        token = header[7:] if header.startswith("Bearer ") else ""
     key = "s:" + sha(token)
     user = get(s, key, {})
-    if user.get("until", 0) < time.time():
+    if user.get("until", 0) < time.time() or bool(user.get("inline")) != r.url.path.startswith("/owner/"):
         user = {}
     admin = user.get("gen") == get(s, "auth")["generation"]
     return key, user, admin
@@ -150,7 +153,14 @@ def cookie(resp, token):
 async def guard(r, call):
     if r.method == "GET" and r.url.path == "/healthz":
         return Response("ok", media_type="text/plain")
-    if preview:
+    inline = r.url.path.startswith("/owner/")
+    if inline and (r.method != "POST" or r.headers.get("origin") != OWNER_SITE):
+        return Response(status_code=403)
+    if inline and r.url.path == "/owner/media/upload":
+        with Session(engine) as s:
+            if not identity(s,r)[2]:
+                return Response(status_code=401)
+    if preview and not inline:
         path = r.url.path
         public = (r.method == "GET" and path in {
             "/login", "/assets/app.js", "/assets/style.css", "/assets/n.svg"
@@ -166,9 +176,8 @@ async def guard(r, call):
     if r.method == "POST":
         if (
             r.headers.get("x-nm") != "6"
-            or r.headers.get("origin", base) != base
-            or r.headers.get("sec-fetch-site", "same-origin")
-            not in ["same-origin", "none"]
+            or (not inline and (r.headers.get("origin", base) != base
+            or r.headers.get("sec-fetch-site", "same-origin") not in ["same-origin", "none"]))
         ):
             return Response(status_code=403)
         if (
@@ -419,6 +428,7 @@ def execute(s, r, op, d):
         audit(s, op, oid)
         if op == "password":
             check(verified(auth, d["old"]) and len(d["password"]) >= 12)
+            put(s, "device-epoch", uid())
             put(s, "auth", dict(hash=ph.hash(d["password"]), generation=uid()))
         elif op == "moderate":
             v = get(s, "r:" + oid)
@@ -1086,3 +1096,136 @@ def publish_catalog(s, snapshot, *, removing=False):
                                    message="Remove NUR METAL item" if removing else "Publish NUR METAL catalogue"))
     gh("/git/refs/heads/" + BRANCH, dict(sha=commit["sha"], force=False), "PATCH")
     put(s, "catalog-head", commit["sha"])
+
+# Same-page catalogue tools. A stored device certificate requires a fresh proof
+# from the non-exportable browser key. Only short sessions can edit the catalogue.
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+from cryptography.hazmat.primitives import hashes
+from cryptography.exceptions import InvalidSignature
+from fastapi.middleware.cors import CORSMiddleware
+
+OWNER_SITE = "https://nur-metal.onrender.com"
+YEAR = 365 * 86400
+challenges = {}
+app.add_middleware(CORSMiddleware, allow_origins=[OWNER_SITE], allow_methods=["POST"],
+                   allow_headers=["X-NM", "Authorization", "Content-Type"], max_age=600)
+
+
+def owner_cipher():
+    k = os.getenv("NM_DEVICE_KEY")
+    check(k, 503)
+    return Fernet(k.encode())
+
+
+def device_epoch(s):
+    # Rotating either Render credential invalidates remembered devices.
+    return digest([os.getenv("NM_PASSWORD"), os.getenv("NM_TOTP"), get(s, "device-epoch", "")])
+
+
+def owner_snapshot(s):
+    c = get(s, "settings")
+    return dict(config={k: c[k] for k in PUBLIC_CONFIG},
+                products=[{k:p[k] for k in PUBLIC_ITEM if k in p}
+                          for p in reversed(rows(s, "p:")) if visible(p)])
+
+
+def owner_session(s, end):
+    restore_public(s)
+    token = secrets.token_urlsafe(32)
+    until = min(time.time()+1800, end)
+    put(s, "s:"+sha(token), dict(owner=uid(), gen=get(s,"auth")["generation"],
+                                 until=until, inline=True))
+    return dict(access=token, until=until, expires=end, **owner_snapshot(s))
+
+
+def owner_auth(s, r):
+    key, user, admin = identity(s, r)
+    check(admin and user.get("inline"), 401)
+    return key
+
+
+@app.post("/owner/media/upload")
+def owner_upload(r: Request, file: UploadFile):
+    with Session(engine) as s:
+        owner_auth(s, r)
+    result = upload(r, file, True)
+    check((media / Path(result["file"]).name).stat().st_size <= 16000000, 413)
+    return result
+
+
+@app.post("/owner/{op}")
+def owner_action(op: str, r: Request, d: dict):
+    with lock, Session(engine) as s, s.begin():
+        ip = r.client.host
+        if op == "challenge":
+            limit((ip,"challenge"), 50)
+            t = time.time()
+            for k in list(challenges):
+                if challenges[k] <= t:
+                    del challenges[k]
+            check(len(challenges)<2000, 429)
+            nonce = secrets.token_urlsafe(32)
+            challenges[nonce] = t+90
+            return {"nonce":nonce}
+        if op == "login":
+            limit((ip,"login"),6)
+            limit(("admin-login","total"),40)
+            pw = d.get("password")
+            otp = os.getenv("NM_TOTP")
+            check(isinstance(pw,str) and 0<len(pw)<=1024 and verified(get(s,"auth"),pw)
+                  and (not otp or pyotp.TOTP(otp).verify(str(d.get("otp","")))),401)
+            end = int(time.time()) + YEAR
+            cert = None
+            if d.get("pub"):
+                pub = d["pub"]
+                check(isinstance(pub,str) and re.fullmatch("[0-9a-f]{130}",pub))
+                try:
+                    ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(),bytes.fromhex(pub))
+                except ValueError:
+                    raise HTTPException(400)
+                cert = owner_cipher().encrypt(json.dumps([pub,device_epoch(s),end]).encode()).decode()
+            audit(s,"device-login")
+            return dict(certificate=cert, **owner_session(s,end))
+        if op == "resume":
+            limit((ip,"resume"),50)
+            nonce = d.get("nonce")
+            check(isinstance(nonce,str) and challenges.pop(nonce,0)>time.time(),401)
+            try:
+                pub, epoch, end = json.loads(owner_cipher().decrypt(d["certificate"].encode(),ttl=YEAR))
+                check(epoch==device_epoch(s) and end>time.time(),401)
+                public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(),bytes.fromhex(pub))
+                sig = bytes.fromhex(d["signature"])
+                check(len(sig)==64,401)
+                proof = encode_dss_signature(int.from_bytes(sig[:32],"big"),int.from_bytes(sig[32:],"big"))
+                public.verify(proof,("NUR-METAL:"+nonce).encode(),ec.ECDSA(hashes.SHA256()))
+            except (InvalidSignature,InvalidToken,KeyError,TypeError,ValueError,AttributeError):
+                raise HTTPException(401)
+            return owner_session(s,end)
+        key = owner_auth(s,r)
+        if op == "logout":
+            s.execute(delete(Row).where(Row.key==key))
+            return {}
+        if op == "state":
+            return owner_snapshot(s)
+        check(op in ("product","config","delete-product"),404)
+        try:
+            if op == "config":
+                d = {k:v for k,v in d.items() if k in ("phone","wa","low","high","days","hours","address")}
+            if op == "product":
+                check(d.get("state")=="live")
+                if d.get("id"):
+                    check(get(s,"p:"+d["id"]) is not None,404)
+                for path in d["files"]:
+                    if path.startswith("/file/"):
+                        name = Path(path).name
+                        check(get(s,"remote:"+name) or get(s,"f:"+name,{}).get("public"),403)
+            execute(s,r,op,d)
+            s.flush()
+            if op != "delete-product":
+                execute(s,r,"publish",{})
+                s.flush()
+            return owner_snapshot(s)
+        except (KeyError,ValueError,TypeError,AttributeError,IndexError,ArithmeticError):
+            raise HTTPException(400)
